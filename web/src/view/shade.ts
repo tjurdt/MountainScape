@@ -22,7 +22,7 @@ const smooth = (a: number, b: number, v: number) => {
 };
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
-export const COVER = { forest: 0, conifer: 1, grass: 2, rock: 3, farm: 4, water: 5 } as const;
+export const COVER = { forest: 0, conifer: 1, grass: 2, rock: 3, farm: 4, water: 5, urban: 6 } as const;
 
 export interface LightSpec {
   /** true azimuth / apparent elevation of the sun (rad) */
@@ -206,6 +206,13 @@ export function textureAt(cls: number, wx: number, wy: number, f: number): numbe
       if ((w = band(500, f)) > 0) m += 0.1 * w * tex(FRACTAL, wx * 0.015, wy * 0.015 + 33);
       break;
     }
+    case COVER.urban: {
+      // blocks of buildings, streets between them
+      if ((w = band(0.5, f)) > 0) m += 0.1 * w * tex(FRACTAL, wx * 16, wy * 16);
+      if ((w = clamp01((25 / f - 1) * 0.5)) > 0) m += 0.22 * w * (hash2(Math.floor(wx / 22), Math.floor(wy / 16)) - 0.5) * 2;
+      if ((w = band(300, f)) > 0) m += 0.08 * w * tex(FRACTAL, wx * 0.03, wy * 0.03 + 21);
+      break;
+    }
     case COVER.water: {
       if ((w = band(2, f)) > 0) m += 0.06 * w * tex(FRACTAL, wx * 4, wy * 30); // ripples
       if ((w = band(30, f)) > 0) m += 0.07 * w * tex(FRACTAL, wx * 0.02, wy * 0.25);
@@ -251,6 +258,15 @@ const FOREST: { h: number; c: RGB }[] = [
 const GRASS_SUMMER: RGB = [118, 128, 76];
 const GRASS_WINTER: RGB = [148, 136, 96];
 const ROCK: RGB = [128, 121, 110];
+const GRAVEL: RGB = [164, 160, 146]; // river beds, beaches
+const URBAN: RGB = [150, 146, 140];
+const MEADOW_SUMMER: RGB = [108, 132, 66]; // lowland grass, silvergrass slopes
+const MEADOW_WINTER: RGB = [146, 140, 104];
+const SCRUB: RGB = [92, 110, 64]; // shrubland, alpine juniper / dwarf bamboo
+const ORCHARD: RGB = [84, 118, 58]; // tea, orchards and betel on slopes
+const WETLAND: RGB = [98, 116, 76];
+const MANGROVE: RGB = [50, 84, 52];
+const SNOW: RGB = [232, 236, 240];
 const SEA_PACIFIC: RGB = [18, 56, 96];
 const SEA_STRAIT: RGB = [48, 80, 86];
 const LAKE: RGB = [34, 64, 62];
@@ -275,44 +291,100 @@ function forestColor(h: number, out: number[]): void {
   }
 }
 
+function setRgb(out: number[], c: RGB): void {
+  out[0] = c[0];
+  out[1] = c[1];
+  out[2] = c[2];
+}
+function mixRgb(out: number[], c: ArrayLike<number>, t: number): void {
+  for (let k = 0; k < 3; k++) out[k] = lerp(out[k], c[k], t);
+}
+const seasonTmp = [0, 0, 0];
+/** a colour between summer and winter (shared scratch array: use it at once) */
+function seasonal(summer: RGB, winter: RGB, t: number): number[] {
+  for (let k = 0; k < 3; k++) seasonTmp[k] = lerp(summer[k], winter[k], t);
+  return seasonTmp;
+}
+/** bare rock shows through on slopes steeper than `thr` degrees (coarse levels smooth cliffs away) */
+function rockOver(out: number[], sd: number, thr: number, max: number, cls: number): number {
+  const w = max * smooth(thr - 5, thr + 5, sd);
+  if (w > 0) mixRgb(out, ROCK, w);
+  return w > 0.5 ? COVER.rock : cls;
+}
+
 /**
  * Albedo (0–255 RGB) and cover class of dry land.
  * @param h elevation (m, already jittered)
  * @param slope slope angle (rad)
  * @param level DEM level the slope was measured on (coarser levels flatten cliffs)
+ * @param wc WorldCover class of the place (0: unknown, estimate from elevation and slope)
  */
-export function landCover(h: number, slope: number, level: number, month: number, out: number[]): number {
+export function landCover(h: number, slope: number, level: number, month: number, out: number[], wc = 0): number {
   const sd = slope / DEG;
+  const winter = month >= 11 || month <= 3 ? 1 : month === 4 || month === 10 ? 0.5 : 0;
+  const alpine = smooth(3000, 3400, h);
+  const forestCls = h < 2500 ? COVER.forest : COVER.conifer;
+
+  switch (wc) {
+    case 1: // tree cover: forest clings to very steep slopes, only true cliffs show rock
+      forestColor(h, out);
+      if ((month === 3 || month === 4) && h < 1800) out[1] *= 1.07;
+      return rockOver(out, sd, Math.max(52, 66 - 4 * level), 0.7, forestCls);
+    case 2: // shrubland: alpine juniper and dwarf bamboo up high, secondary scrub below
+      forestColor(h, out);
+      mixRgb(out, SCRUB, 0.55);
+      return rockOver(out, sd, Math.max(40, 56 - 4 * level), 0.8, COVER.forest);
+    case 3: // grassland: dwarf-bamboo meadows above the tree line, silvergrass and pasture below
+    case 11: // moss / lichen
+      setRgb(out, MEADOW_SUMMER);
+      mixRgb(out, MEADOW_WINTER, winter);
+      if (alpine > 0) mixRgb(out, seasonal(GRASS_SUMMER, GRASS_WINTER, winter), alpine);
+      return rockOver(out, sd, Math.max(36, 52 - 4 * level), 0.85, COVER.grass);
+    case 4: // cropland: paddies on the plains, tea and orchards on slopes
+      setRgb(out, PADDY[(month - 1 + 12) % 12]);
+      mixRgb(out, ORCHARD, smooth(3, 9, sd));
+      return COVER.farm;
+    case 5: // built-up
+      setRgb(out, URBAN);
+      return COVER.urban;
+    case 6: // bare / sparse vegetation: rock up high and on slopes, gravel beds and beaches below
+      setRgb(out, ROCK);
+      mixRgb(out, GRAVEL, (1 - smooth(300, 800, h)) * (1 - smooth(4, 12, sd)));
+      return COVER.rock;
+    case 7: // snow and ice
+      setRgb(out, SNOW);
+      return COVER.rock;
+    case 9: // herbaceous wetland
+      setRgb(out, WETLAND);
+      return COVER.grass;
+    case 10: // mangrove
+      setRgb(out, MANGROVE);
+      return COVER.forest;
+  }
+
+  // no land-cover data: estimate from Taiwan's vegetation belts
   forestColor(h, out);
-  let cls: number = h < 2500 ? COVER.forest : COVER.conifer;
+  let cls: number = forestCls;
   // spring flush of new leaves in the broadleaf belt
   if ((month === 3 || month === 4) && h < 1800) out[1] *= 1.07;
 
   // alpine grassland above the tree line
-  const wGrass = smooth(3000, 3400, h) * (1 - smooth(32, 45, sd)) * 0.92;
+  const wGrass = alpine * (1 - smooth(32, 45, sd)) * 0.92;
   if (wGrass > 0) {
-    const winter = month >= 11 || month <= 3 ? 1 : month === 4 || month === 10 ? 0.5 : 0;
-    for (let c = 0; c < 3; c++) out[c] = lerp(out[c], lerp(GRASS_SUMMER[c], GRASS_WINTER[c], winter), wGrass);
+    mixRgb(out, seasonal(GRASS_SUMMER, GRASS_WINTER, winter), wGrass);
     if (wGrass > 0.5) cls = COVER.grass;
   }
 
   // farmland on flat lowland
   const wFarm = (1 - smooth(60, 140, h)) * (1 - smooth(2, 5, sd));
   if (wFarm > 0) {
-    const p = PADDY[(month - 1 + 12) % 12];
-    for (let c = 0; c < 3; c++) out[c] = lerp(out[c], p[c], wFarm);
+    mixRgb(out, PADDY[(month - 1 + 12) % 12], wFarm);
     if (wFarm > 0.5) cls = COVER.farm;
   }
 
   // bare rock only on cliffs: Taiwan's forest clings to slopes of 45° and more. Coarse levels
   // smooth cliffs away, so their threshold is lower; above the tree line rock shows sooner.
-  const thr = Math.max(34, 55 - 5 * level) - (h > 3300 ? 8 : 0);
-  const wRock = 0.85 * smooth(thr - 5, thr + 5, sd);
-  if (wRock > 0) {
-    for (let c = 0; c < 3; c++) out[c] = lerp(out[c], ROCK[c], wRock);
-    if (wRock > 0.5) cls = COVER.rock;
-  }
-  return cls;
+  return rockOver(out, sd, Math.max(34, 55 - 5 * level) - (h > 3300 ? 8 : 0), 0.85, cls);
 }
 
 /** Sea colour: deep Kuroshio blue east of the island, greyer green in the Taiwan Strait. */
@@ -445,9 +517,11 @@ export function prepareNatural(r: CastResult, light: LightSpec, sky: SkyModel, l
   const alb = [0, 0, 0];
   const haze = [0, 0, 0];
   const refl = [0, 0, 0];
+  const alb2 = [0, 0, 0];
   const lightRgb = [0, 0, 0];
   const N = r.rays;
   const month = light.month;
+  const wcs = r.cover;
 
   for (let j = 0; j < N; j++) {
     const az = rayAz(p, j);
@@ -469,7 +543,7 @@ export function prepareNatural(r: CastResult, light: LightSpec, sky: SkyModel, l
       if (h < 0.5 && grad < 0.02) {
         seaColor(x, y, alb);
         water = true;
-      } else if (h > 150 && grad < 1e-4 && lvl <= 1) {
+      } else if (wcs ? wcs[i * 3] === 8 : h > 150 && grad < 1e-4 && lvl <= 1) {
         // reservoirs and lakes are perfectly flat in the DEM
         alb[0] = LAKE[0];
         alb[1] = LAKE[1];
@@ -503,7 +577,21 @@ export function prepareNatural(r: CastResult, light: LightSpec, sky: SkyModel, l
       } else {
         // jitter zone boundaries so they do not follow contour lines exactly
         const hj = h + (vnoise(x / 1800, y / 1800) - 0.5) * 260 + (vnoise(x / 260, y / 260) - 0.5) * 80;
-        c = landCover(hj, Math.atan(grad), lvl, month, alb);
+        const sl = Math.atan(grad);
+        if (wcs) {
+          const o = i * 3;
+          c = landCover(hj, sl, lvl, month, alb, wcs[o]);
+          const share = wcs[o + 2] / 255;
+          if (share > 0) {
+            // across a class boundary: blend towards the neighbouring class (water reads as lake)
+            if (wcs[o + 1] === 8) {
+              alb2[0] = LAKE[0];
+              alb2[1] = LAKE[1];
+              alb2[2] = LAKE[2];
+            } else landCover(hj, sl, lvl, month, alb2, wcs[o + 1]);
+            for (let ch = 0; ch < 3; ch++) alb[ch] += (alb2[ch] - alb[ch]) * share;
+          }
+        } else c = landCover(hj, sl, lvl, month, alb);
         for (let ch = 0; ch < 3; ch++) alb[ch] *= lightRgb[ch];
       }
       // aerial perspective: thinner haze higher up

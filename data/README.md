@@ -9,6 +9,7 @@ data/
 ├── raw/                 ← 原始檔，不改動（gitignored，用 fetch_data.py 重建）
 │   ├── dem/moi-2025/          內政部 2025 20m DEM：taiwan / penghu / kinmen .zip
 │   ├── dem/copernicus-glo30/  Copernicus 30m DEM 圖塊 ×9（補洞、外島）
+│   ├── landcover/worldcover-2021/  ESA WorldCover 10m 2021 v200 圖塊 ×4（3°×3°）
 │   ├── geonames/              內政部 地名資料_自然地理實體類 CSV
 │   ├── osm/                   OSM 山峰點（Overpass JSON）
 │   ├── jjb-109/               109年經建版地形圖 1:25000 GIS（42 幅，本機複製）
@@ -30,6 +31,7 @@ python -m venv .venv && .venv/Scripts/python -m pip install -r requirements.txt
 .venv/Scripts/python scripts/build_dem.py     # DEM 標準化 + 補洞（約 45 秒，峰值記憶體約 2 GB）
 .venv/Scripts/python scripts/build_peaks.py   # 合併山名 → processed/peaks.*
 .venv/Scripts/python scripts/build_tiles.py   # DEM → web/public/terrain/ 地形圖塊金字塔（約 10 分鐘，114 MB）
+.venv/Scripts/python scripts/build_landcover.py  # WorldCover → web/public/landcover/ 土地覆蓋圖塊（需先有 terrain/）
 .venv/Scripts/python scripts/build_web_data.py  # peaks → web/public/data/peaks.json
 ```
 
@@ -45,6 +47,7 @@ python -m venv .venv && .venv/Scripts/python -m pip install -r requirements.txt
 | 山峰（主） | OpenStreetMap `natural=peak/volcano/hill`，Overpass 2026-12-12 | **ODbL**：衍生的 peaks.* 若公開須標示 © OpenStreetMap contributors，且同樣以 ODbL 釋出 | WGS84 | 4871 個有名稱的點 |
 | 山峰（官方） | 內政部 臺灣地區地名資料_自然地理實體類 20261021（[data.gov.tw/40456](https://data.gov.tw/dataset/40456)） | 政府資料開放授權條款第1版 | WGS84（4 位小數） | 官方名稱、縣市鄉鎮 |
 | 山峰（經建版） | 109年經建版地形圖數值資料 1:25000，「第八類註記_黑色」圖層 | 政府資料開放授權條款第1版 | 註記層 WGS84；ElevP、ControlP 依各層 .prj | 宜蘭–花蓮東部 42 幅的補充山名 |
+| 土地覆蓋 | ESA WorldCover 10m 2021 v200（AWS `esa-worldcover`，N21E117、N21E120、N24E117、N24E120） | **CC BY 4.0**，須標示 © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium | EPSG:4326，10 m（1/12000°） | 全景的地表配色 |
 | 驗證用 | 私人 GPX（南湖群峰一帶的山名航點） | 私人，不公開 | WGS84 | 抽查山名位置 |
 
 不再使用的資料：

@@ -15,3 +15,6 @@ web/node_modules/
 web/dist/
 web/public/terrain/
 /terrain.tar
+# land-cover tiles (scripts/build_landcover.py) ship the same way, as release landcover-v1
+web/public/landcover/
+/landcover.tar

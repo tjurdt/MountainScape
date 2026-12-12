@@ -18,6 +18,9 @@ const eyeInput = $<HTMLInputElement>("#eye");
 const q = $<HTMLInputElement>("#q");
 const suggest = $<HTMLUListElement>("#suggest");
 
+/** WorldCover classes, as named in the ground tooltip */
+const COVER_NAMES = ["", "森林", "灌叢", "草地", "農地", "建地", "裸露地", "冰雪", "水域", "濕地", "紅樹林", "苔原"];
+
 let state: AppState = parseHash(location.hash) ?? { ...DEFAULT_STATE };
 let peaksData: PeaksData | null = null;
 let current: { r: CastResult; msg: ResultMsg } | null = null;
@@ -105,7 +108,8 @@ const pano = new Panorama($("#pano"), {
       map.showHover(obs, [peaksData.lon[i], peaksData.lat[i]]);
     } else if (info.ground) {
       const g = info.ground;
-      tip.innerHTML = `${fmtKm(g.d)} · 海拔 ${Math.round(g.h).toLocaleString()} m<br>方位 ${az}° · 仰角 ${fmtAngle(info.elev)}`;
+      const kind = COVER_NAMES[info.cover] ? ` · ${COVER_NAMES[info.cover]}` : "";
+      tip.innerHTML = `${fmtKm(g.d)} · 海拔 ${Math.round(g.h).toLocaleString()} m${kind}<br>方位 ${az}° · 仰角 ${fmtAngle(info.elev)}`;
       map.highlightPeak(null, null);
       map.showHover(obs, [g.lon, g.lat]);
     } else {

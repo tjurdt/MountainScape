@@ -120,6 +120,38 @@
   "fetched": "2026-12-12"
  },
  {
+  "path": "raw/landcover/worldcover-2021/ESA_WorldCover_10m_2021_v200_N21E117_Map.tif",
+  "url": "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_N21E117_Map.tif",
+  "note": "ESA WorldCover 10 m 2021 v200 land cover tile (CC BY 4.0)",
+  "bytes": 5869241,
+  "sha256": "072533cfdf31cfddf3f4d033fe4b48df36448a5b36dd20f80abd80e2841244fb",
+  "fetched": "2026-12-13"
+ },
+ {
+  "path": "raw/landcover/worldcover-2021/ESA_WorldCover_10m_2021_v200_N21E120_Map.tif",
+  "url": "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_N21E120_Map.tif",
+  "note": "ESA WorldCover 10 m 2021 v200 land cover tile (CC BY 4.0)",
+  "bytes": 22768220,
+  "sha256": "b23a186262569b69c05b7638e6fa0645a7376ebbb2644a8eac8c58fa8a767bd2",
+  "fetched": "2026-12-13"
+ },
+ {
+  "path": "raw/landcover/worldcover-2021/ESA_WorldCover_10m_2021_v200_N24E117_Map.tif",
+  "url": "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_N24E117_Map.tif",
+  "note": "ESA WorldCover 10 m 2021 v200 land cover tile (CC BY 4.0)",
+  "bytes": 74403833,
+  "sha256": "99cbc3abd8b76a1bcb81e1e614323506807076dad6799b0727644cbf6a4024c1",
+  "fetched": "2026-12-13"
+ },
+ {
+  "path": "raw/landcover/worldcover-2021/ESA_WorldCover_10m_2021_v200_N24E120_Map.tif",
+  "url": "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_N24E120_Map.tif",
+  "note": "ESA WorldCover 10 m 2021 v200 land cover tile (CC BY 4.0)",
+  "bytes": 13831183,
+  "sha256": "730c11c72158595d6fcc9b0fe4a61ff2fb786e17f08a3412542ce7e4de17a3c9",
+  "fetched": "2026-12-13"
+ },
+ {
   "path": "raw/jjb-109/jjb-109-25k-gis.zip",
   "origin": "local copy",
   "note": "109年經建版地形圖 1:25000 GIS 資料, 42 sheets (宜蘭–花蓮東部)",

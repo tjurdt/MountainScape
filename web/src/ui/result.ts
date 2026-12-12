@@ -18,6 +18,7 @@ export function toCastResult(m: ResultMsg): CastResult {
     elev: m.elev,
     gx: m.gx,
     gy: m.gy,
+    cover: m.cover ?? undefined,
     horizon: m.horizon,
     end: m.end,
     samples: m.samples,

@@ -22,6 +22,9 @@ TGOS = "https://www.tgos.tw:443/MDE/VirtualDir_TC/Product"
 COP = "https://copernicus-dem-30m.s3.amazonaws.com"
 COP_TILES = ["N22_00_E121_00", "N24_00_E118_00", "N24_00_E119_00", "N24_00_E121_00",
              "N25_00_E119_00", "N25_00_E121_00", "N25_00_E122_00", "N26_00_E119_00", "N26_00_E120_00"]
+# ESA WorldCover 2021 v200, 10 m land cover, 3x3 degree tiles named by their SW corner (CC BY 4.0)
+WC = "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map"
+WC_TILES = ["N21E117", "N21E120", "N24E117", "N24E120"]
 OVERPASS_QUERY = ('[out:json][timeout:180];area["ISO3166-1"="TW"][admin_level=2]->.tw;'
                   '(node["natural"~"^(peak|volcano|hill|saddle)$"](area.tw););out body;')
 
@@ -46,6 +49,11 @@ REMOTE = [
      f"{COP}/Copernicus_DSM_COG_10_{t}_DEM/Copernicus_DSM_COG_10_{t}_DEM.tif",
      "Copernicus GLO-30 DEM tile (gap fill / outer islands)")
     for t in COP_TILES
+] + [
+    (f"landcover/worldcover-2021/ESA_WorldCover_10m_2021_v200_{t}_Map.tif",
+     f"{WC}/ESA_WorldCover_10m_2021_v200_{t}_Map.tif",
+     "ESA WorldCover 10 m 2021 v200 land cover tile (CC BY 4.0)")
+    for t in WC_TILES
 ]
 
 LOCAL = [

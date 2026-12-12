@@ -39,6 +39,8 @@ export interface HoverInfo {
   elev: number;
   /** terrain point under the cursor, null for sky */
   ground: { lon: number; lat: number; h: number; d: number } | null;
+  /** WorldCover class of the ground point (0: unknown) */
+  cover: number;
   /** elev: elevation angle of the summit as seen from the observer (rad) */
   peak: { index: number; name: string; ele: number; dist: number; elev: number } | null;
 }
@@ -627,7 +629,8 @@ export class Panorama {
     const vp = l ? this.peaks.find((p) => p.index === l.index) : undefined;
     const peak =
       l && vp && this.data ? { index: l.index, name: l.name, ele: this.data.ele[l.index], dist: l.dist, elev: vp.elev } : null;
-    return { az, elev, ground, peak };
+    const cover = i >= 0 && src.cover ? src.cover[i * 3] : 0;
+    return { az, elev, ground, cover, peak };
   }
 
   private bindInput(): void {

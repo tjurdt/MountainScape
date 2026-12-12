@@ -2,7 +2,8 @@
 // Terrain worker: loads tiles, casts the panorama, renders map-overlay tiles.
 
 import { convergence, fromTM, toTM } from "../geo/tm2";
-import { ensureTiles, tilesNeeded } from "../terrain/loader";
+import { CoverManifest, CoverStore, coverOf } from "../terrain/landcover";
+import { ensureCover, ensureTiles, tilesNeeded } from "../terrain/loader";
 import { existingTiles, Manifest, TerrainStore, TileKey } from "../terrain/tiles";
 import { renderOverlayTile } from "../view/overlay";
 import { computeShadows } from "../view/shadow";
@@ -15,6 +16,7 @@ let base = "";
 let manifest: Manifest;
 let have: Set<TileKey>;
 let store: TerrainStore;
+let cover: CoverStore | null = null; // land cover; null when the site has none
 let peaks: PeakInput[] = [];
 let ready: Promise<void>;
 let latest = 0; // id of the newest compute request; older ones are abandoned
@@ -25,28 +27,36 @@ let fine: CastResult | null = null; // latest dense sector cast
 let fineRid = -1;
 let ridSeq = 0;
 
-const transfers = (m: ResultMsg) => [m.offsets, m.dist, m.angle, m.elev, m.gx, m.gy, m.horizon, m.end].map((a) => a.buffer);
+const transfers = (m: ResultMsg) =>
+  [m.offsets, m.dist, m.angle, m.elev, m.gx, m.gy, m.horizon, m.end, ...(m.cover ? [m.cover] : [])].map((a) => a.buffer);
 
 const post = (msg: FromWorker, transfer: Transferable[] = []) => self.postMessage(msg, transfer);
 
 async function init(b: string): Promise<void> {
   base = b;
-  const [m, p] = await Promise.all([
+  const [m, p, c] = await Promise.all([
     fetch(`${base}terrain/index.json`).then((r) => r.json() as Promise<Manifest>),
     fetch(`${base}data/peaks.json`).then((r) => r.json() as Promise<PeaksData>),
+    fetch(`${base}landcover/index.json`)
+      .then((r) => (r.ok ? (r.json() as Promise<CoverManifest>) : null))
+      .catch(() => null),
   ]);
+  // usable only on the very same grid as the terrain
+  if (c && c.x0 === m.x0 && c.ytop === m.ytop && c.cell0 === m.cell0 && c.tile === m.tile) cover = new CoverStore(c);
   manifest = m;
   have = existingTiles(m);
   store = new TerrainStore(m);
   peaks = p.x.map((x, i) => ({ x, y: p.y[i], ele: p.ele[i] }));
-  post({ type: "ready", attribution: m.attribution });
+  post({ type: "ready", attribution: [...m.attribution, ...(cover?.m.attribution ?? [])] });
 }
 
-async function fetchTile(level: number, col: number, row: number): Promise<Uint8Array> {
-  const res = await fetch(`${base}terrain/${level}/${col}_${row}.gz`);
-  if (!res.ok) throw new Error(`tile ${level}/${col}_${row}: HTTP ${res.status}`);
+const fetcher = (dir: string) => async (level: number, col: number, row: number): Promise<Uint8Array> => {
+  const res = await fetch(`${base}${dir}/${level}/${col}_${row}.gz`);
+  if (!res.ok) throw new Error(`${dir} tile ${level}/${col}_${row}: HTTP ${res.status}`);
   return new Uint8Array(await res.arrayBuffer());
-}
+};
+const fetchTile = fetcher("terrain");
+const fetchCover = fetcher("landcover");
 
 function toMessage(id: number, rid: number, r: CastResult, preview: boolean, lon: number, lat: number, ms: number, isFine = false): ResultMsg {
   const p = r.params;
@@ -78,6 +88,7 @@ function toMessage(id: number, rid: number, r: CastResult, preview: boolean, lon
     gy: r.gy.slice(),
     horizon: r.horizon.slice(),
     end: r.end.slice(),
+    cover: cover ? coverOf(r, cover) : null,
     peaks: isFine ? [] : visiblePeaks(r, peaks),
     ms,
     samples: r.samples,
@@ -104,9 +115,12 @@ async function compute(id: number, lon: number, lat: number, eye: number): Promi
   ];
   for (const { preview, p } of passes) {
     const refs = tilesNeeded(manifest, have, p);
-    await ensureTiles(store, refs, fetchTile, (done, total) => {
-      if (id === latest) post({ type: "progress", id, stage: "tiles", done, total, preview });
-    });
+    await Promise.all([
+      ensureTiles(store, refs, fetchTile, (done, total) => {
+        if (id === latest) post({ type: "progress", id, stage: "tiles", done, total, preview });
+      }),
+      cover ? ensureCover(cover, refs, fetchCover) : null,
+    ]);
     if (id !== latest) return;
     post({ type: "progress", id, stage: "cast", done: 0, total: 1, preview });
     const t0 = performance.now();

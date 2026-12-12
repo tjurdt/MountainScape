@@ -86,6 +86,9 @@ export interface CastResult {
   /** terrain gradient (dz/dx, dz/dy) in the TM grid frame at each visible sample */
   gx: Float32Array;
   gy: Float32Array;
+  /** land cover per visible sample, 3 bytes each: main class, second class, share of the second
+   *  (WorldCover codes, see terrain/landcover.ts coverOf); absent without land-cover tiles */
+  cover?: Uint8Array;
   /** final (skyline) angle per ray (rad) */
   horizon: Float32Array;
   /** distance at which each ray stopped */

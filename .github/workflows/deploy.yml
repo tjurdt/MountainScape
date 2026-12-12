@@ -1,6 +1,7 @@
 # Build the web app and publish it to GitHub Pages on every push to main.
-# Terrain tiles are too large for git history; they live in the `terrain-v1` release
-# (built by scripts/build_tiles.py) and are unpacked into the site at deploy time.
+# Terrain and land-cover tiles are too large for git history; they live in the `terrain-v1` and
+# `landcover-v1` releases (built by scripts/build_tiles.py and build_landcover.py) and are unpacked
+# into the site at deploy time.
 name: Deploy site
 
 on:
@@ -19,6 +20,7 @@ concurrency:
 
 env:
   TERRAIN_RELEASE: terrain-v1
+  LANDCOVER_RELEASE: landcover-v1
 
 jobs:
   build:
@@ -45,6 +47,15 @@ jobs:
           mkdir -p public/terrain
           tar -xf "$RUNNER_TEMP/terrain.tar" -C public/terrain
           test -f public/terrain/index.json
+
+      - name: Fetch land-cover tiles
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$LANDCOVER_RELEASE" --repo "$GITHUB_REPOSITORY" --pattern 'landcover.tar' --dir "$RUNNER_TEMP"
+          mkdir -p public/landcover
+          tar -xf "$RUNNER_TEMP/landcover.tar" -C public/landcover
+          test -f public/landcover/index.json
 
       # Includes the real-terrain checks, now that the tiles are present.
       - run: npm test

@@ -60,6 +60,16 @@ gh release upload terrain-v1 terrain.tar --clobber
 格式若有不相容的變動，改發 `terrain-v2`，並更新 workflow 裡的 `TERRAIN_RELEASE`，
 同時把 [web/public/sw.js](web/public/sw.js) 的 `TERRAIN` 快取名稱改版（圖塊在 App 裡是永久快取）。
 
+土地覆蓋圖塊 `web/public/landcover/`（約 9 MB，由 `scripts/build_landcover.py` 產生）同樣發布在
+[`landcover-v1`](https://github.com/tjurdt/MountainScape/releases/tag/landcover-v1)，打包方式相同：
+
+```sh
+cd web/public/landcover
+tar --owner=0 --group=0 --numeric-owner --sort=name -cf ../../../landcover.tar .
+cd ../../..
+gh release upload landcover-v1 landcover.tar --clobber
+```
+
 ## 計算方式（簡述）
 
 - 地形：內政部 20 m DEM（缺漏處以 Copernicus GLO-30 補），切成 EPSG:3826 的 6 層圖塊金字塔（20–640 m）。
@@ -69,4 +79,7 @@ gh release upload terrain-v1 terrain.tar --clobber
 - 放大到射線間距超過約 1.5 個像素時，停下來後會針對畫面範圍重新密集投射（約每像素一條），稜線不再呈階梯狀。
 - 山名：山頂在射線上且沒有被擋住才標，稜線上的山優先，再依海拔排序並避開重疊。
 - 光影：太陽位置用 NOAA 公式；每個看得到的地面點朝太陽方向步進檢查有沒有被地形擋住（軟陰影邊緣），
-  再以沿太陽方向的高度上界格網與相鄰取樣共用結果加速。地表顏色沒有使用實際土地利用資料，是依台灣植被帶推估。
+  再以沿太陽方向的高度上界格網與相鄰取樣共用結果加速。
+- 地表：ESA WorldCover 2021（10 m）土地覆蓋分類，以眾數重採樣到地形的 20 m 格網、各層取多數類別，
+  每個取樣點依類別配色，再依海拔、坡度與月份細分（林帶、高山草原、稻田季節、河床礫石、峭壁岩壁）。
+  沒有分類資料的地方依台灣植被帶推估。

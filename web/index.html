@@ -80,7 +80,8 @@
         地圖上著色的區域是<strong>你看得到的地面</strong>：顏色代表距離，滑鼠移到全景上，地圖會標出那個像素對應的地點。
       </p>
       <p>
-        「自然」著色依海拔與坡度推估植被帶（平原稻田、闊葉林、檜木雲霧林、鐵杉冷杉、高山箭竹草原、陡坡裸岩）與季節，
+        「自然」著色依 ESA WorldCover 衛星土地覆蓋分類（森林、灌叢、草地、農地、建地、裸露地、水體），再依海拔與季節細分
+        （闊葉林、檜木雲霧林、鐵杉冷杉、高山箭竹草原、稻田的季節變化、河床礫石），
         海面依位置分成台灣海峽與太平洋的色調，並加上大氣透視。打開「光影」可以選日期與時間，依當時的太陽位置算出光照、山的陰影與天色。
       </p>
       <h3>安裝</h3>
@@ -96,12 +97,16 @@
           山名：© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors（ODbL）、內政部臺灣地區地名資料、109
           年經建版地形圖
         </li>
+        <li>
+          土地覆蓋：© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA
+          WorldCover consortium（CC BY 4.0）
+        </li>
         <li>底圖：內政部國土測繪中心、OpenTopoMap、OpenStreetMap</li>
       </ul>
       <h3>限制</h3>
       <ul>
         <li>不含中國大陸地形，從金門、馬祖看對岸的山稜不會出現。</li>
-        <li>植被與地表顏色是依海拔、坡度推估，不是實際的土地利用資料；不含建築物，樹木只以紋理表現。</li>
+        <li>地表顏色是 10 公尺衛星分類（2021 年）配上典型色調，不是實際照片的顏色；不含建築物立體，樹木只以紋理表現。</li>
         <li>遠方地形解析度較粗（最粗 640 公尺）；陰影依 DEM 計算，不含雲。</li>
         <li>加里山一帶與部分離島使用 30 公尺的 Copernicus 資料，尖峰會略低。</li>
       </ul>

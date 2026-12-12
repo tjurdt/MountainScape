@@ -2,7 +2,7 @@
 //
 //   page (navigation)   network first, cached copy when offline -> always the latest when online
 //   assets/*            cache first (file names are content hashes)
-//   terrain/*           cache first (tiles never change within a terrain release)
+//   terrain/*, landcover/*  cache first (tiles never change within a data release)
 //   everything else     stale-while-revalidate (peaks.json, icons, manifest)
 // Third-party requests (base-map tiles) are not touched.
 
@@ -81,7 +81,7 @@ self.addEventListener("fetch", (event) => {
 
   if (req.mode === "navigate") {
     event.respondWith(networkFirst(req));
-  } else if (path.startsWith("terrain/") && path !== "terrain/index.json") {
+  } else if ((path.startsWith("terrain/") || path.startsWith("landcover/")) && !path.endsWith("index.json")) {
     event.respondWith(cacheFirst(TERRAIN, req));
   } else if (path.startsWith("assets/")) {
     event.respondWith(cacheFirst(ASSETS, req).finally(() => trimAssets(40)));

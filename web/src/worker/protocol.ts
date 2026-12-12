@@ -18,6 +18,8 @@ export interface ResultMsg {
   id: number;
   /** identifies this cast result inside the worker (for follow-up shadow requests) */
   rid: number;
+  /** land cover, 3 bytes per sample (see terrain/landcover.ts coverOf), null without cover data */
+  cover: Uint8Array | null;
   /** a dense cast of part of the view (zoom detail) rather than the full circle */
   fine: boolean;
   /** sector of the rays (true azimuth, rad): ray j at az0 + span * j / rays */
