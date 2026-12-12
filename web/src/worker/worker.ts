@@ -1,7 +1,7 @@
 /// <reference lib="webworker" />
 // Terrain worker: loads tiles, casts the panorama, renders map-overlay tiles.
 
-import { convergence, toTM } from "../geo/tm2";
+import { convergence, fromTM, toTM } from "../geo/tm2";
 import { ensureTiles, tilesNeeded } from "../terrain/loader";
 import { existingTiles, Manifest, TerrainStore, TileKey } from "../terrain/tiles";
 import { renderOverlayTile } from "../view/overlay";
@@ -20,7 +20,12 @@ let ready: Promise<void>;
 let latest = 0; // id of the newest compute request; older ones are abandoned
 let current: CastResult | null = null;
 let currentRid = 0; // id of `current`, echoed by shadow requests
+let currentPreview = true;
+let fine: CastResult | null = null; // latest dense sector cast
+let fineRid = -1;
 let ridSeq = 0;
+
+const transfers = (m: ResultMsg) => [m.offsets, m.dist, m.angle, m.elev, m.gx, m.gy, m.horizon, m.end].map((a) => a.buffer);
 
 const post = (msg: FromWorker, transfer: Transferable[] = []) => self.postMessage(msg, transfer);
 
@@ -43,12 +48,15 @@ async function fetchTile(level: number, col: number, row: number): Promise<Uint8
   return new Uint8Array(await res.arrayBuffer());
 }
 
-function toMessage(id: number, rid: number, r: CastResult, preview: boolean, lon: number, lat: number, ms: number): ResultMsg {
+function toMessage(id: number, rid: number, r: CastResult, preview: boolean, lon: number, lat: number, ms: number, isFine = false): ResultMsg {
   const p = r.params;
   return {
     type: "result",
     id,
     rid,
+    fine: isFine,
+    az0: p.az0 ?? 0,
+    span: p.span ?? 2 * Math.PI,
     preview,
     x: p.x,
     y: p.y,
@@ -70,7 +78,7 @@ function toMessage(id: number, rid: number, r: CastResult, preview: boolean, lon
     gy: r.gy.slice(),
     horizon: r.horizon.slice(),
     end: r.end.slice(),
-    peaks: visiblePeaks(r, peaks),
+    peaks: isFine ? [] : visiblePeaks(r, peaks),
     ms,
     samples: r.samples,
   };
@@ -107,8 +115,10 @@ async function compute(id: number, lon: number, lat: number, eye: number): Promi
     if (id !== latest) return;
     current = r;
     currentRid = ++ridSeq;
+    currentPreview = preview;
+    fine = null;
     const msg = toMessage(id, currentRid, r, preview, lon, lat, ms);
-    post(msg, [msg.offsets, msg.dist, msg.angle, msg.elev, msg.gx, msg.gy, msg.horizon, msg.end].map((a) => a.buffer));
+    post(msg, transfers(msg));
   }
 }
 
@@ -125,13 +135,25 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
   } else if (msg.type === "tile") {
     const pixels = current ? renderOverlayTile(current, msg.z, msg.x, msg.y, msg.size) : null;
     post({ type: "tile", id: msg.id, pixels }, pixels ? [pixels.buffer] : []);
+  } else if (msg.type === "fine") {
+    // dense rays over the visible sector, same observer and tiles as the full-circle cast
+    if (!current || currentPreview || msg.baseRid !== currentRid) return;
+    const t0 = performance.now();
+    const r = cast(store, { ...current.params, az0: msg.az0, span: msg.span, rays: msg.rays });
+    fine = r;
+    fineRid = ++ridSeq;
+    const p = current.params;
+    const [lon, lat] = fromTM(p.x, p.y);
+    const out = toMessage(msg.id, fineRid, r, false, lon, lat, performance.now() - t0, true);
+    post(out, transfers(out));
   } else if (msg.type === "shadow") {
-    if (!current || msg.rid !== currentRid) {
+    const target = msg.rid === currentRid ? current : msg.rid === fineRid ? fine : null;
+    if (!target) {
       post({ type: "shadow", id: msg.id, rid: msg.rid, lit: null, ms: 0 });
       return;
     }
     const t0 = performance.now();
-    const lit = computeShadows(store, current, msg.sunAz, msg.sunEl);
+    const lit = computeShadows(store, target, msg.sunAz, msg.sunEl);
     post({ type: "shadow", id: msg.id, rid: msg.rid, lit, ms: performance.now() - t0 }, [lit.buffer]);
   }
 };

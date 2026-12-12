@@ -7,7 +7,9 @@ import {
   groundVisible,
   levelFor,
   levelReach,
+  rayAz,
   rayIndex,
+  rayOf,
   sampleAtAngle,
   Sampler,
   visiblePeaks,
@@ -129,5 +131,36 @@ describe("grid convergence", () => {
     const r = cast(terrain, params({ convergence: g }));
     const best = Array.from(r.horizon).indexOf(Math.max(...r.horizon));
     expect(best).toBe(0);
+  });
+});
+
+describe("sector casts (zoom detail)", () => {
+  const terrain = sum(cone(10000, 0, 1000, 3000), cone(0, 12000, 1500, 4000));
+  const full = cast(terrain, params());
+  // 30° around east, 10x denser than the full circle
+  const sec = cast(terrain, params({ az0: (75 * Math.PI) / 180, span: (30 * Math.PI) / 180, rays: 300 }));
+
+  it("ray azimuths cover the sector and rayOf inverts them", () => {
+    expect(rayAz(sec.params, 0)).toBeCloseTo((75 * Math.PI) / 180, 9);
+    expect(rayOf(sec, rayAz(sec.params, 150))).toBe(150);
+    expect(rayOf(sec, Math.PI / 2)).toBe(150);
+    expect(rayOf(sec, 0)).toBe(-1); // north is outside
+    expect(rayOf(sec, (70 * Math.PI) / 180)).toBe(-1);
+    // full circle: rayOf is rayIndex
+    expect(rayOf(full, Math.PI / 2)).toBe(rayIndex(Math.PI / 2, full.rays));
+  });
+
+  it("agrees with the full-circle cast along shared directions", () => {
+    for (const deg of [80, 90, 100]) {
+      const a = (deg * Math.PI) / 180;
+      expect(sec.horizon[rayOf(sec, a)]).toBeCloseTo(full.horizon[rayOf(full, a)], 6);
+    }
+  });
+
+  it("wraps across north", () => {
+    const n = cast(terrain, params({ az0: (350 * Math.PI) / 180, span: (20 * Math.PI) / 180, rays: 200 }));
+    expect(rayOf(n, 0)).toBe(100);
+    expect(rayOf(n, (355 * Math.PI) / 180)).toBe(50);
+    expect(n.horizon[rayOf(n, 0)]).toBeCloseTo(full.horizon[0], 6);
   });
 });

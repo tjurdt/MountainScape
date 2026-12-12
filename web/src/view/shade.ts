@@ -11,9 +11,10 @@
 //   steep slopes                 bare rock (slate, sandstone)
 
 import { RGB } from "./palette";
-import { CastResult, levelFor, stepAt } from "./raycast";
+import { CastResult, levelFor, rayAz, stepAt } from "./raycast";
 
 const DEG = Math.PI / 180;
+const LIGHT_GAMMA = 0.6;
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const smooth = (a: number, b: number, v: number) => {
   const t = clamp01((v - a) / (b - a));
@@ -303,9 +304,10 @@ export function landCover(h: number, slope: number, level: number, month: number
     if (wFarm > 0.5) cls = COVER.farm;
   }
 
-  // bare rock on steep slopes (thresholds drop on coarse levels, which smooth cliffs away)
-  const thr = Math.max(22, 42 - 5 * level) - (h > 3300 ? 6 : 0);
-  const wRock = smooth(thr - 6, thr + 6, sd);
+  // bare rock only on cliffs: Taiwan's forest clings to slopes of 45° and more. Coarse levels
+  // smooth cliffs away, so their threshold is lower; above the tree line rock shows sooner.
+  const thr = Math.max(34, 55 - 5 * level) - (h > 3300 ? 8 : 0);
+  const wRock = 0.85 * smooth(thr - 5, thr + 5, sd);
   if (wRock > 0) {
     for (let c = 0; c < 3; c++) out[c] = lerp(out[c], ROCK[c], wRock);
     if (wRock > 0.5) cls = COVER.rock;
@@ -443,11 +445,12 @@ export function prepareNatural(r: CastResult, light: LightSpec, sky: SkyModel, l
   const alb = [0, 0, 0];
   const haze = [0, 0, 0];
   const refl = [0, 0, 0];
+  const lightRgb = [0, 0, 0];
   const N = r.rays;
   const month = light.month;
 
   for (let j = 0; j < N; j++) {
-    const az = (2 * Math.PI * j) / N;
+    const az = rayAz(p, j);
     const g = az - p.convergence;
     const dx = Math.sin(g);
     const dy = Math.cos(g);
@@ -479,6 +482,13 @@ export function prepareNatural(r: CastResult, light: LightSpec, sky: SkyModel, l
       const ndl = water ? Math.max(0, sz) : Math.max(0, (-gx * sx - gy * sy + sz) * inv);
       const sun = sunUp ? ndl * (lit && sky.realistic ? lit[i] / 255 : 1) : 0;
       const ambW = 0.55 + 0.45 * nz;
+      // Light adds up linearly but the albedos are display (sRGB) values: sRGB(a·L) ≈ sRGB(a)·L^(1/2.2).
+      // Without this, shade at 30 % light renders near-black; a gentler 0.6 keeps the sunlit/shaded
+      // contrast photographic. The standard (non-sun) look was tuned on linear factors.
+      for (let ch = 0; ch < 3; ch++) {
+        const L = k.amb[ch] * ambW + k.dir[ch] * sun;
+        lightRgb[ch] = sky.realistic ? L ** LIGHT_GAMMA : L;
+      }
       if (water) {
         c = COVER.water;
         // Fresnel reflection of the sky; waves tilt the facets towards the viewer, so even at a
@@ -487,14 +497,14 @@ export function prepareNatural(r: CastResult, light: LightSpec, sky: SkyModel, l
         const R = 0.85 * (0.02 + 0.98 * (1 - Math.sin(gamma + 0.14)) ** 5);
         sky.sky(az, gamma, refl);
         for (let ch = 0; ch < 3; ch++) {
-          const body = alb[ch] * (k.amb[ch] * ambW + k.dir[ch] * sun) * 1.6;
+          const body = alb[ch] * lightRgb[ch] * 1.6;
           alb[ch] = body * (1 - R) + refl[ch] * R;
         }
       } else {
         // jitter zone boundaries so they do not follow contour lines exactly
         const hj = h + (vnoise(x / 1800, y / 1800) - 0.5) * 260 + (vnoise(x / 260, y / 260) - 0.5) * 80;
         c = landCover(hj, Math.atan(grad), lvl, month, alb);
-        for (let ch = 0; ch < 3; ch++) alb[ch] *= k.amb[ch] * ambW + k.dir[ch] * sun;
+        for (let ch = 0; ch < 3; ch++) alb[ch] *= lightRgb[ch];
       }
       // aerial perspective: thinner haze higher up
       const hAvg = Math.max(0, (r.h0 + h) / 2);

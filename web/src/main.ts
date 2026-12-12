@@ -26,7 +26,11 @@ let reqId = 0;
 let fittedFor = -1;
 let shadowSeq = 0;
 let shadowBusy = false;
-let shadowWanted = false;
+const shadowPending = new Set<number>(); // result ids (full circle and zoom sector) needing shadows
+const shadowSun = new Map<number, string>(); // result id -> sun position its shadows were asked for
+let fineSeq = 0;
+let fineBase = -1; // base rid of the zoom-sector cast in flight
+let fineTimer = 0;
 
 // ---- worker ---------------------------------------------------------------------------------
 
@@ -48,6 +52,10 @@ worker.onmessage = (ev: MessageEvent<FromWorker>) => {
       status.dataset.busy = "1";
       break;
     case "result":
+      if (m.fine) {
+        onFine(m);
+        return;
+      }
       if (m.id !== reqId) return;
       onResult(m);
       break;
@@ -69,7 +77,7 @@ worker.onmessage = (ev: MessageEvent<FromWorker>) => {
         delete status.dataset.busy;
         status.textContent = status.dataset.done ?? "";
       }
-      if (shadowWanted) requestShadows();
+      pumpShadows();
       break;
     case "ready":
       break;
@@ -111,6 +119,7 @@ const pano = new Panorama($("#pano"), {
     state = { ...state, az: v.az / DEG, fov: v.fov / DEG };
     writeHash();
     updateWedge(v);
+    scheduleFine();
   },
   onPeakClick: (i) => focusPeak(i, false),
   onLabels: (placed) => {
@@ -177,6 +186,7 @@ function onResult(m: ResultMsg): void {
     return;
   }
   delete status.dataset.busy;
+  scheduleFine();
   const nearest = nearestPeakName(m.lon, m.lat);
   const done = `${nearest ? `${nearest}附近 · ` : ""}地面 ${Math.round(m.ground).toLocaleString()} m · 看得到 ${visible.length} 座山 · ${(m.ms / 1000).toFixed(1)} 秒`;
   status.dataset.done = done;
@@ -185,6 +195,32 @@ function onResult(m: ResultMsg): void {
     status.dataset.busy = "1";
     status.textContent = "計算山的陰影…";
   } else status.textContent = done;
+}
+
+// ---- zoom detail ----------------------------------------------------------------------------
+
+/** When zoomed past the main cast's ray spacing, recast the visible sector densely once the view settles. */
+function scheduleFine(): void {
+  clearTimeout(fineTimer);
+  fineTimer = window.setTimeout(requestFine, 250);
+}
+
+function requestFine(): void {
+  if (!current || current.msg.preview || fineBase === current.msg.rid) return;
+  const w = pano.wantFine();
+  if (!w) return;
+  fineBase = current.msg.rid;
+  worker.postMessage({ type: "fine", id: ++fineSeq, baseRid: current.msg.rid, ...w });
+}
+
+function onFine(m: ResultMsg): void {
+  const base = fineBase;
+  fineBase = -1;
+  if (import.meta.env.DEV) console.debug(`zoom detail: ${m.offsets.length - 1} rays over ${(m.span / DEG).toFixed(1)}°, ${m.ms.toFixed(0)} ms`);
+  if (!current || current.msg.rid !== base || m.id !== fineSeq) return;
+  pano.setFine(toCastResult(m), m.rid);
+  if (lightSun()) requestShadows();
+  scheduleFine(); // the view may have moved on while this was cast
 }
 
 // ---- lighting mode --------------------------------------------------------------------------
@@ -224,14 +260,28 @@ function applyLight(): void {
 
 function requestShadows(): void {
   const s = lightSun();
-  if (!s || !current || s.el <= -0.01) return;
-  if (shadowBusy) {
-    shadowWanted = true;
+  // the preview is replaced within seconds; its shadows would only delay the final result's
+  if (!s || !current || current.msg.preview || s.el <= -0.01) return;
+  // the zoom sector first: when it exists it is what fills the screen
+  const f = pano.fineRid;
+  if (f !== null) shadowPending.add(f);
+  shadowPending.add(current.msg.rid);
+  pumpShadows();
+}
+
+function pumpShadows(): void {
+  if (shadowBusy) return;
+  const s = lightSun();
+  const live = new Set([current?.msg.rid, pano.fineRid]);
+  for (const rid of shadowPending) {
+    shadowPending.delete(rid);
+    const key = s ? `${s.az},${s.el}` : "";
+    if (!s || s.el <= -0.01 || !live.has(rid) || shadowSun.get(rid) === key) continue;
+    shadowSun.set(rid, key);
+    shadowBusy = true;
+    worker.postMessage({ type: "shadow", id: ++shadowSeq, rid, sunAz: s.az, sunEl: s.el });
     return;
   }
-  shadowBusy = true;
-  shadowWanted = false;
-  worker.postMessage({ type: "shadow", id: ++shadowSeq, rid: current.msg.rid, sunAz: s.az, sunEl: s.el });
 }
 
 function syncLightUi(): void {

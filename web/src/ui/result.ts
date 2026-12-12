@@ -1,5 +1,5 @@
 import { fromTM } from "../geo/tm2";
-import { CastResult, curvatureCoef, DEFAULT_CAST } from "../view/raycast";
+import { CastResult, curvatureCoef, DEFAULT_CAST, rayAz } from "../view/raycast";
 import type { ResultMsg } from "../worker/protocol";
 
 export interface View3D {
@@ -32,6 +32,8 @@ export function toCastResult(m: ResultMsg): CastResult {
       alpha: m.alpha,
       cell0: m.cell0,
       levels: 6,
+      az0: m.az0,
+      span: m.span,
     },
   };
 }
@@ -40,7 +42,7 @@ export function toCastResult(m: ResultMsg): CastResult {
 export function samplePoint(r: CastResult, j: number, i: number): { lon: number; lat: number; h: number; d: number } {
   const p = r.params;
   const d = r.dist[i];
-  const az = (2 * Math.PI * j) / r.rays - p.convergence;
+  const az = rayAz(p, j) - p.convergence;
   const x = p.x + d * Math.sin(az);
   const y = p.y + d * Math.cos(az);
   const [lon, lat] = fromTM(x, y);

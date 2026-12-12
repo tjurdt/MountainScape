@@ -33,6 +33,29 @@ export interface CastParams {
   minLevel: number;
   /** refraction coefficient */
   k: number;
+  /**
+   * Optional sector (true azimuths, rad): ray j points at az0 + span * j / rays. Default: the
+   * full circle from north. A narrow dense sector gives pixel-level detail when zoomed in.
+   */
+  az0?: number;
+  span?: number;
+}
+
+const TAU = 2 * Math.PI;
+
+/** True azimuth of ray j. */
+export function rayAz(p: Pick<CastParams, "rays" | "az0" | "span">, j: number): number {
+  return (p.az0 ?? 0) + ((p.span ?? TAU) * j) / p.rays;
+}
+
+/** Ray of result r nearest to true azimuth az, or -1 when az is outside r's sector. */
+export function rayOf(r: CastResult, az: number): number {
+  const p = r.params;
+  const span = p.span ?? TAU;
+  if (span >= TAU - 1e-9) return rayIndex(az - (p.az0 ?? 0), r.rays);
+  const u = ((((az - (p.az0 ?? 0)) % TAU) + TAU) % TAU) / span;
+  const j = Math.round(u * r.rays);
+  return j >= 0 && j < r.rays ? j : -1;
 }
 
 export const EARTH_R = 6371000;
@@ -122,7 +145,7 @@ export function cast(terrain: Sampler, p: CastParams): CastResult {
 
   for (let j = 0; j < N; j++) {
     offsets[j] = n;
-    const az = (2 * Math.PI * j) / N - p.convergence; // grid azimuth
+    const az = rayAz(p, j) - p.convergence; // grid azimuth
     const sx = Math.sin(az);
     const sy = Math.cos(az);
     let maxT = -Infinity;

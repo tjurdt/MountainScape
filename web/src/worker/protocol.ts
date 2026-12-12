@@ -18,6 +18,11 @@ export interface ResultMsg {
   id: number;
   /** identifies this cast result inside the worker (for follow-up shadow requests) */
   rid: number;
+  /** a dense cast of part of the view (zoom detail) rather than the full circle */
+  fine: boolean;
+  /** sector of the rays (true azimuth, rad): ray j at az0 + span * j / rays */
+  az0: number;
+  span: number;
   preview: boolean;
   x: number;
   y: number;
@@ -47,6 +52,8 @@ export type ToWorker =
   | { type: "init"; base: string }
   | { type: "compute"; id: number; lon: number; lat: number; eye: number }
   | { type: "tile"; id: number; z: number; x: number; y: number; size: number }
+  /** dense cast of a sector, for result `baseRid`'s observer */
+  | { type: "fine"; id: number; baseRid: number; az0: number; span: number; rays: number }
   /** sun direction: true azimuth / elevation (rad) */
   | { type: "shadow"; id: number; rid: number; sunAz: number; sunEl: number };
 

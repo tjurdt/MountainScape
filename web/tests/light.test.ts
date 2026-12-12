@@ -97,7 +97,8 @@ describe("land cover and colours", () => {
     expect(landCover(1200, 20 * DEG, 0, 5, out)).toBe(COVER.forest);
     expect(landCover(2900, 20 * DEG, 0, 5, out)).toBe(COVER.conifer);
     expect(landCover(3700, 15 * DEG, 0, 5, out)).toBe(COVER.grass);
-    expect(landCover(2000, 60 * DEG, 0, 5, out)).toBe(COVER.rock);
+    expect(landCover(2000, 65 * DEG, 0, 5, out)).toBe(COVER.rock);
+    expect(landCover(1500, 45 * DEG, 0, 5, out)).toBe(COVER.forest);
   });
   it("paddies turn golden before the June harvest", () => {
     const may = [0, 0, 0];
@@ -107,8 +108,8 @@ describe("land cover and colours", () => {
     expect(jun[0]).toBeGreaterThan(may[0] + 40); // more red = yellower
   });
   it("coarse levels lower the rock threshold (they smooth cliffs)", () => {
-    expect(landCover(2000, 36 * DEG, 0, 5, out)).not.toBe(COVER.rock);
-    expect(landCover(2000, 36 * DEG, 3, 5, out)).toBe(COVER.rock);
+    expect(landCover(2000, 46 * DEG, 0, 5, out)).not.toBe(COVER.rock); // forested steep slope
+    expect(landCover(2000, 46 * DEG, 3, 5, out)).toBe(COVER.rock);
   });
   it("the Pacific is bluer than the Taiwan Strait", () => {
     const east = [0, 0, 0];

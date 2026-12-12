@@ -2,7 +2,7 @@
 // whether terrain rises above the sun ray. The result is a soft 0–255 "lit" factor; the soft edge
 // stands in for the sun's 0.5° disc and the DEM's limited resolution.
 
-import { CastResult, curvatureCoef, H_MAX, levelFor, stepAt } from "./raycast";
+import { CastResult, curvatureCoef, H_MAX, levelFor, rayAz, stepAt } from "./raycast";
 
 export interface BestSampler {
   /** height on the finest loaded level >= level */
@@ -141,7 +141,7 @@ export function computeShadows(terrain: BestSampler, r: CastResult, sunAz: numbe
   // ground; anywhere near a shadow edge every sample is marched.
   const K = 4;
   const rayPass = (j: number) => {
-    const az = (2 * Math.PI * j) / N - p.convergence;
+    const az = rayAz(p, j) - p.convergence;
     const sx = Math.sin(az);
     const sy = Math.cos(az);
     const o0 = r.offsets[j];
@@ -181,13 +181,14 @@ export function computeShadows(terrain: BestSampler, r: CastResult, sunAz: numbe
     if (lo > r.offsets[j] && Math.abs(r.dist[lo - 1] - d) < Math.abs(r.dist[lo] - d)) best = lo - 1;
     return Math.abs(r.dist[best] - d) <= stepAt(d, p) * 1.01 ? best : -1;
   };
+  const full = (p.span ?? 2 * Math.PI) >= 2 * Math.PI - 1e-9;
   for (let j = 1; j < N; j += 2) {
-    const jn = (j + 1) % N;
-    if (jn % 2 === 1) {
-      rayPass(j); // odd ray count: the last ray has no computed right neighbour
+    const jn = j + 1 < N ? j + 1 : full ? 0 : -1;
+    if (jn < 0 || jn % 2 === 1) {
+      rayPass(j); // no computed right-hand neighbour (end of a sector / odd ray count)
       continue;
     }
-    const az = (2 * Math.PI * j) / N - p.convergence;
+    const az = rayAz(p, j) - p.convergence;
     const sx = Math.sin(az);
     const sy = Math.cos(az);
     for (let i = r.offsets[j]; i < r.offsets[j + 1]; i++) {

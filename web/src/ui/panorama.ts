@@ -1,7 +1,7 @@
 // Panorama view: renders a CastResult as an equirectangular image with peak labels.
 
 import { distanceColor } from "../view/palette";
-import { CastResult, rayIndex, sampleAtAngle, stepAt, VisiblePeak } from "../view/raycast";
+import { CastResult, rayIndex, rayOf, sampleAtAngle, stepAt, VisiblePeak } from "../view/raycast";
 import {
   COVER,
   farmTint,
@@ -80,6 +80,8 @@ export class Panorama {
   rid = -1;
   private interacting = false;
   private idleTimer = 0;
+  /** dense cast over the visible sector, for detail when zoomed in */
+  private fine: { r: CastResult; rid: number; prep: Prepared | null; lit: Uint8Array | null } | null = null;
 
   constructor(
     private host: HTMLElement,
@@ -112,6 +114,7 @@ export class Panorama {
     if (r !== this.r) {
       this.lit = null;
       this.prepared = null;
+      this.fine = null;
     }
     this.r = r;
     this.rid = rid;
@@ -125,15 +128,51 @@ export class Panorama {
     this.light = l;
     this.sky = new SkyModel(l);
     this.prepared = null;
+    if (this.fine) this.fine.prep = null;
     this.invalidate();
   }
 
-  /** Cast-shadow factors from the worker for result `rid`. */
+  /** Cast-shadow factors from the worker for result `rid` (the main cast or the zoom sector). */
   setShadows(rid: number, lit: Uint8Array): void {
-    if (rid !== this.rid || !this.r || lit.length !== this.r.dist.length) return;
-    this.lit = lit;
-    this.prepared = null;
+    if (rid === this.rid && this.r && lit.length === this.r.dist.length) {
+      this.lit = lit;
+      this.prepared = null;
+    } else if (this.fine && rid === this.fine.rid && lit.length === this.fine.r.dist.length) {
+      this.fine.lit = lit;
+      this.fine.prep = null;
+    } else return;
     this.invalidate();
+  }
+
+  /** A dense cast over part of the circle (see wantFine). */
+  setFine(r: CastResult, rid: number): void {
+    this.fine = { r, rid, prep: null, lit: null };
+    this.invalidate();
+  }
+
+  get fineRid(): number | null {
+    return this.fine?.rid ?? null;
+  }
+
+  /**
+   * The sector to cast densely when the main cast's rays (0.1° apart) are more than ~1.5 px apart
+   * on screen, or null when the current view is already sharp enough.
+   */
+  wantFine(): { az0: number; span: number; rays: number } | null {
+    const r = this.r;
+    if (!r) return null;
+    const s = this.scale; // rad per css px
+    if (TAU / r.rays < 1.5 * s) return null;
+    const f = this.fine;
+    if (f) {
+      const fp = f.r.params;
+      const spacing = (fp.span ?? TAU) / f.r.rays;
+      const lo = wrapPi(this.view.az - this.view.fov / 2 - (fp.az0 ?? 0));
+      const covers = lo >= 0 && lo + this.view.fov <= (fp.span ?? TAU);
+      if (covers && spacing <= 1.3 * s) return null;
+    }
+    const span = Math.min(TAU, this.view.fov * 1.4);
+    return { az0: norm(this.view.az - span / 2), span, rays: Math.min(4000, Math.ceil(span / s)) };
   }
 
   /** Render at reduced resolution until input has been idle for a moment. */
@@ -159,6 +198,7 @@ export class Panorama {
   setMode(m: ColorMode): void {
     this.mode = m;
     this.prepared = null;
+    if (this.fine) this.fine.prep = null;
     this.invalidate();
   }
 
@@ -243,6 +283,11 @@ export class Panorama {
       this.prepared = natural ? prepareNatural(r, this.light, sky, this.lit) : prepareDistance(r, distanceColor);
     }
     const prep = this.prepared;
+    // Hold the zoom sector back while it still lacks the shadows the full circle already has.
+    const fine = this.fine && !(natural && this.light.realistic && this.lit && !this.fine.lit) ? this.fine : null;
+    if (fine && !fine.prep) {
+      fine.prep = natural ? prepareNatural(fine.r, this.light, sky, fine.lit) : prepareDistance(fine.r, distanceColor);
+    }
 
     // Sky on a coarse lattice (it varies slowly), bilinear in between.
     const G = 8;
@@ -267,7 +312,6 @@ export class Panorama {
     const sunCol = dir[0] > 0 ? [255, 214 + 41 * Math.min(1, dir[1] / dir[0]), 170 + 85 * Math.min(1, dir[2] / dir[0])] : [255, 220, 180];
     const night = realistic ? 1 - Math.min(1, Math.max(0, (sky.sunEl / DEG + 12) / 6)) : 0;
 
-    const p = r?.params;
     const sunGlint = realistic && sky.sunEl > 0 ? Math.min(1, sky.sunEl / (2 * DEG)) * (1 - Math.min(1, Math.max(0, (sky.sunEl / DEG - 20) / 40))) : 0;
 
     for (let X = 0; X < W; X++) {
@@ -276,10 +320,23 @@ export class Panorama {
       let o1 = 0;
       let sinG = 0;
       let cosG = 1;
-      if (r && p) {
-        const j = rayIndex(az, r.rays);
-        o0 = r.offsets[j];
-        o1 = r.offsets[j + 1];
+      // dense zoom sector where it covers this column, the full-circle cast elsewhere
+      let R = r;
+      let P = prep;
+      let j = -1;
+      if (fine?.prep) {
+        const jf = rayOf(fine.r, az);
+        if (jf >= 0) {
+          R = fine.r;
+          P = fine.prep;
+          j = jf;
+        }
+      }
+      const p = R?.params;
+      if (R && p) {
+        if (j < 0) j = rayOf(R, az);
+        o0 = R.offsets[j];
+        o1 = R.offsets[j + 1];
         const g = az - p.convergence;
         sinG = Math.sin(g);
         cosG = Math.cos(g);
@@ -294,7 +351,7 @@ export class Panorama {
       for (let Y = 0; Y < H; Y++) {
         const i = (Y * W + X) * 4;
         const a = top - (Y + 0.5) * sd;
-        if (!r || !prep || k < o0 || a > r.angle[o1 - 1]) {
+        if (!R || !P || k < o0 || a > R.angle[o1 - 1]) {
           const gyf = Y / G;
           const gy0 = Math.min(gh - 2, Math.floor(gyf));
           const fy = gyf - gy0;
@@ -328,39 +385,42 @@ export class Panorama {
           continue;
         }
         const prev = k;
-        while (k > o0 && r.angle[k - 1] >= a) k--;
-        const d = r.dist[k];
+        while (k > o0 && R.angle[k - 1] >= a) k--;
+        const d = R.dist[k];
         const o = k * 3;
-        let cr = prep.rgb[o];
-        let cg = prep.rgb[o + 1];
-        let cb = prep.rgb[o + 2];
-        const cls = prep.cls[k];
+        let cr = P.rgb[o];
+        let cg = P.rgb[o + 1];
+        let cb = P.rgb[o + 2];
+        const cls = P.cls[k];
         // Where the pixel falls between this sample and the one below it (t: 0 at the lower
         // sample, 1 at this one), and the ground distance there.
         let dp = d;
         if (p) {
           const step = stepAt(d, p);
           if (k > o0) {
-            const a0 = r.angle[k - 1];
-            const t = r.angle[k] > a0 ? (a - a0) / (r.angle[k] - a0) : 1;
-            if (r.dist[k] - r.dist[k - 1] <= step * 1.6) {
+            const a0 = R.angle[k - 1];
+            const t = R.angle[k] > a0 ? (a - a0) / (R.angle[k] - a0) : 1;
+            if (R.dist[k] - R.dist[k - 1] <= step * 1.6) {
               // contiguous ground: blend the two samples so nearby slopes shade smoothly
               const q = (k - 1) * 3;
-              cr = prep.rgb[q] + (cr - prep.rgb[q]) * t;
-              cg = prep.rgb[q + 1] + (cg - prep.rgb[q + 1]) * t;
-              cb = prep.rgb[q + 2] + (cb - prep.rgb[q + 2]) * t;
-              dp = r.dist[k - 1] + (d - r.dist[k - 1]) * t;
+              cr = P.rgb[q] + (cr - P.rgb[q]) * t;
+              cg = P.rgb[q + 1] + (cg - P.rgb[q + 1]) * t;
+              cb = P.rgb[q + 2] + (cb - P.rgb[q + 2]) * t;
+              dp = R.dist[k - 1] + (d - R.dist[k - 1]) * t;
             } else dp = d + (t - 0.5) * step;
-          } else if (a < r.angle[k]) {
-            // below the first sample: the ground at the observer's feet
-            const ta = Math.tan(-a);
-            dp = ta > 0 ? Math.min(d, Math.max(0.5, (r.h0 - r.ground) / ta)) : d;
+          } else if (a < R.angle[k]) {
+            // below the first sample: the ground at the observer's feet, a straight slope from the
+            // foot point up to that sample (flat ground reduces to eye / tan(-a)); a single texture
+            // point here would smear into vertical stripes on a slope rising before the viewer
+            const slope = (R.elev[k] - R.ground) / d;
+            const den = slope - Math.tan(a);
+            dp = den > 0 ? Math.min(d, Math.max(0.5, (R.h0 - R.ground) / den)) : d;
           }
         }
         if (cls !== 255 && p) {
           const wx = p.x + dp * sinG;
           const wy = p.y + dp * cosG;
-          const trn = prep.tr[k] / 255;
+          const trn = P.tr[k] / 255;
           const m = 1 + (textureAt(cls, wx, wy, sd * dp) - 1) * trn;
           cr *= m;
           cg *= m;
@@ -396,7 +456,7 @@ export class Panorama {
           shade = natural ? 0.9 : 0.62; // skyline
           const cx = Math.floor(X * toCss);
           if (Y * toCss < this.topY[cx]) this.topY[cx] = Y * toCss;
-        } else if (k !== prev && r.dist[prev] > d * 1.25 + 150) {
+        } else if (k !== prev && R.dist[prev] > d * 1.25 + 150) {
           shade = natural ? 0.86 : 0.68; // top edge of a nearer ridge in front of a farther one
         }
         px[i] = cr * shade;
@@ -558,9 +618,11 @@ export class Panorama {
     const s = this.scale;
     const az = norm(this.view.az + (x - this.w / 2) * s);
     const elev = this.view.top - y * s;
-    const j = rayIndex(az, r.rays);
-    const i = sampleAtAngle(r, j, elev);
-    const ground = i >= 0 ? samplePoint(r, j, i) : null;
+    const jf = this.fine ? rayOf(this.fine.r, az) : -1;
+    const src = jf >= 0 ? this.fine!.r : r;
+    const j = jf >= 0 ? jf : rayIndex(az, r.rays);
+    const i = sampleAtAngle(src, j, elev);
+    const ground = i >= 0 ? samplePoint(src, j, i) : null;
     const l = this.hoveredLabel();
     const vp = l ? this.peaks.find((p) => p.index === l.index) : undefined;
     const peak =
