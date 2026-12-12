@@ -1,0 +1,5 @@
+# Data pipeline (scripts/). rasterio and pyproj wheels bundle GDAL/PROJ — no QGIS needed.
+numpy==2.2.6
+rasterio==1.4.3
+pyproj==3.7.1
+pyshp==2.3.1

@@ -1,0 +1,136 @@
+[
+ {
+  "path": "raw/dem/moi-2025/taiwan.zip",
+  "url": "https://www.tgos.tw:443/MDE/VirtualDir_TC/Product/528530be-0710-431e-954e-2f2f5e98b0c5/不分幅_全台20MDEM(2025).zip",
+  "note": "內政部 2025年版全臺灣20公尺網格DTM 不分幅_全台 (data.gov.tw/dataset/176927)",
+  "bytes": 268985841,
+  "sha256": "2e1cd738b3c3abbcfdbce79ac18a5818a6ec80aa32c2813f0e21cfd909be295c",
+  "fetched": "2026-12-12"
+ },
+ {
+  "path": "raw/dem/moi-2025/penghu.zip",
+  "url": "https://www.tgos.tw:443/MDE/VirtualDir_TC/Product/47910269-7315-4cd2-9101-7cdf524b47f5/不分幅_澎湖20MDEM(2025).zip",
+  "note": "內政部 2025 不分幅_澎湖",
+  "bytes": 1268059,
+  "sha256": "e27dd1bff47b3dcf739c53566d94b27c07c65ade494c366b30abdb0663ec58a1",
+  "fetched": "2026-12-12"
+ },
+ {
+  "path": "raw/dem/moi-2025/kinmen.zip",
+  "url": "https://www.tgos.tw:443/MDE/VirtualDir_TC/Product/0e018335-80f1-4489-990c-ecf2bef1a9b6/不分幅_金門20MDEM(2025).zip",
+  "note": "內政部 2025 不分幅_金門",
+  "bytes": 1647039,
+  "sha256": "b1cba2caf0ffe8af364033cd8d9a93ed9a6013334114a734e4c0f7c3402c77eb",
+  "fetched": "2026-12-12"
+ },
+ {
+  "path": "raw/dem/moi-2025/schema_hdr.zip",
+  "url": "https://www.tgos.tw:443/MDE/VirtualDir_TC/Product/342505d1-81bc-490a-8e10-9f7e1ec0ed98/schema_hdr.zip",
+  "note": "內政部 DEM 分幅檔頭欄位定義",
+  "bytes": 1263,
+  "sha256": "62b237f39b99f310355ecfbcfa9f12d2aceed26c55892617e2d2c2d8e930ec20",
+  "fetched": "2026-12-12"
+ },
+ {
+  "path": "raw/geonames/moi-natural-20261021.csv",
+  "url": "https://opdadm.moi.gov.tw/api/v1/no-auth/resource/api/dataset/50ACF0B4-D215-463F-8813-5164027D59D3/resource/A67A55E9-8E9D-42E1-B73E-E302A32BA8C0/download",
+  "note": "內政部 臺灣地區地名資料_自然地理實體類 (data.gov.tw/dataset/40456)",
+  "bytes": 455165,
+  "sha256": "2c6ffdb9dd9286dc3e5559250606fc535046ef32a9bed3932affcd2092ca6262",
+  "fetched": "2026-12-12"
+ },
+ {
+  "path": "raw/osm/osm-peaks-20261212.json",
+  "url": "overpass:[out:json][timeout:180];area[\"ISO3166-1\"=\"TW\"][admin_level=2]->.tw;(node[\"natural\"~\"^(peak|volcano|hill|saddle)$\"](area.tw););out body;",
+  "note": "OpenStreetMap natural=peak|volcano|hill|saddle in Taiwan via Overpass API (ODbL)",
+  "bytes": 1841508,
+  "sha256": "1dc45b1870735c6c26c054cb1a22ebbb29ae7ca9709af4f81546290c403f7bde",
+  "fetched": "2026-12-12"
+ },
+ {
+  "path": "raw/dem/copernicus-glo30/Copernicus_DSM_COG_10_N22_00_E121_00_DEM.tif",
+  "url": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N22_00_E121_00_DEM/Copernicus_DSM_COG_10_N22_00_E121_00_DEM.tif",
+  "note": "Copernicus GLO-30 DEM tile (gap fill / outer islands)",
+  "bytes": 3867832,
+  "sha256": "a29dfb8970453933eeaeb5ad6c0ea9f6e62cfd5e6a23b8d650643dc774afd1ce",
+  "fetched": "2026-12-12"
+ },
+ {
+  "path": "raw/dem/copernicus-glo30/Copernicus_DSM_COG_10_N24_00_E118_00_DEM.tif",
+  "url": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N24_00_E118_00_DEM/Copernicus_DSM_COG_10_N24_00_E118_00_DEM.tif",
+  "note": "Copernicus GLO-30 DEM tile (gap fill / outer islands)",
+  "bytes": 19627671,
+  "sha256": "9b4f96fbe1f09a4ed64f8a8e8e49dad2e0b2eef17d3842692be252ee92e0c8a6",
+  "fetched": "2026-12-12"
+ },
+ {
+  "path": "raw/dem/copernicus-glo30/Copernicus_DSM_COG_10_N24_00_E119_00_DEM.tif",
+  "url": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N24_00_E119_00_DEM/Copernicus_DSM_COG_10_N24_00_E119_00_DEM.tif",
+  "note": "Copernicus GLO-30 DEM tile (gap fill / outer islands)",
+  "bytes": 121917,
+  "sha256": "334b6baa7abe77dff0388495f2f162dad45d4e8a7308af00239660b35ab67079",
+  "fetched": "2026-12-12"
+ },
+ {
+  "path": "raw/dem/copernicus-glo30/Copernicus_DSM_COG_10_N24_00_E121_00_DEM.tif",
+  "url": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N24_00_E121_00_DEM/Copernicus_DSM_COG_10_N24_00_E121_00_DEM.tif",
+  "note": "Copernicus GLO-30 DEM tile (gap fill / outer islands)",
+  "bytes": 36927113,
+  "sha256": "cdd4e1dc60a0da87a556e07e20f7c20b5dad21eca69e80aadff498743ea3f82f",
+  "fetched": "2026-12-12"
+ },
+ {
+  "path": "raw/dem/copernicus-glo30/Copernicus_DSM_COG_10_N25_00_E119_00_DEM.tif",
+  "url": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N25_00_E119_00_DEM/Copernicus_DSM_COG_10_N25_00_E119_00_DEM.tif",
+  "note": "Copernicus GLO-30 DEM tile (gap fill / outer islands)",
+  "bytes": 22816651,
+  "sha256": "8ba795063ccb48130723016764096c8d2624363600d55edc6d4bb4f540c2f2a6",
+  "fetched": "2026-12-12"
+ },
+ {
+  "path": "raw/dem/copernicus-glo30/Copernicus_DSM_COG_10_N25_00_E121_00_DEM.tif",
+  "url": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N25_00_E121_00_DEM/Copernicus_DSM_COG_10_N25_00_E121_00_DEM.tif",
+  "note": "Copernicus GLO-30 DEM tile (gap fill / outer islands)",
+  "bytes": 7594519,
+  "sha256": "e966d68a43d99fe09cf2df90a4cb888ac79e5ae400872eab91a01076fc9e8f2a",
+  "fetched": "2026-12-12"
+ },
+ {
+  "path": "raw/dem/copernicus-glo30/Copernicus_DSM_COG_10_N25_00_E122_00_DEM.tif",
+  "url": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N25_00_E122_00_DEM/Copernicus_DSM_COG_10_N25_00_E122_00_DEM.tif",
+  "note": "Copernicus GLO-30 DEM tile (gap fill / outer islands)",
+  "bytes": 107099,
+  "sha256": "0c9da4475bc9fb37f2c6a31762b841a093aae307424522c6d81a7a4f62725348",
+  "fetched": "2026-12-12"
+ },
+ {
+  "path": "raw/dem/copernicus-glo30/Copernicus_DSM_COG_10_N26_00_E119_00_DEM.tif",
+  "url": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N26_00_E119_00_DEM/Copernicus_DSM_COG_10_N26_00_E119_00_DEM.tif",
+  "note": "Copernicus GLO-30 DEM tile (gap fill / outer islands)",
+  "bytes": 39321890,
+  "sha256": "41d54baa3eba5d3dde55587526f7aaff32a66b7c7be247e3b380521ceab088d7",
+  "fetched": "2026-12-12"
+ },
+ {
+  "path": "raw/dem/copernicus-glo30/Copernicus_DSM_COG_10_N26_00_E120_00_DEM.tif",
+  "url": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N26_00_E120_00_DEM/Copernicus_DSM_COG_10_N26_00_E120_00_DEM.tif",
+  "note": "Copernicus GLO-30 DEM tile (gap fill / outer islands)",
+  "bytes": 2931517,
+  "sha256": "f8e8f8746e586d5eba63b140344a8f2f6edc7df1f90dfc117634ceea47d65dc4",
+  "fetched": "2026-12-12"
+ },
+ {
+  "path": "raw/jjb-109/jjb-109-25k-gis.zip",
+  "origin": "local copy",
+  "note": "109年經建版地形圖 1:25000 GIS 資料, 42 sheets (宜蘭–花蓮東部)",
+  "bytes": 69447330,
+  "sha256": "e5f91635f14bab2e8e54656061b57af8c2b44f91cabb29897c98e76c6aa8eabc"
+ },
+ {
+  "path": "raw/gpx/validation-waypoints.gpx",
+  "origin": "local copy",
+  "note": "private GPX with named waypoints (validation only, never published)",
+  "bytes": 1642012,
+  "sha256": "dd9fabe02e3c5466464b1e58d60554a5e8ddb8456e24aaf5487ab2d9d7933ecc"
+ }
+]

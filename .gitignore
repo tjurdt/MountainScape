@@ -1,0 +1,10 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Data: raw downloads and large intermediates are rebuilt by scripts/ (see data/README.md).
+# Only data/processed/, data/README.md and data/sources.lock.json are committed.
+data/raw/
+data/work/
+*.part

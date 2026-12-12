@@ -1,0 +1,23 @@
+{
+ "osm_in": 4871,
+ "moi_in": 514,
+ "moi_no_coords": 724,
+ "jjb_in": 394,
+ "jjb_pua_skipped": 3,
+ "peaks_out": 4959,
+ "no_dem": 0,
+ "snap_failed": {
+  "osm": 221,
+  "moi": 9,
+  "jjb": 1
+ },
+ "by_sources": {
+  "osm": 4220,
+  "osm+moi": 234,
+  "osm+jjb": 248,
+  "moi": 119,
+  "jjb": 64,
+  "moi+jjb": 8,
+  "osm+moi+jjb": 66
+ }
+}
