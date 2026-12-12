@@ -16,6 +16,8 @@ export interface PeaksData {
 export interface ResultMsg {
   type: "result";
   id: number;
+  /** identifies this cast result inside the worker (for follow-up shadow requests) */
+  rid: number;
   preview: boolean;
   x: number;
   y: number;
@@ -31,6 +33,9 @@ export interface ResultMsg {
   offsets: Uint32Array;
   dist: Float32Array;
   angle: Float32Array;
+  elev: Float32Array;
+  gx: Float32Array;
+  gy: Float32Array;
   horizon: Float32Array;
   end: Float32Array;
   peaks: VisiblePeak[];
@@ -41,11 +46,15 @@ export interface ResultMsg {
 export type ToWorker =
   | { type: "init"; base: string }
   | { type: "compute"; id: number; lon: number; lat: number; eye: number }
-  | { type: "tile"; id: number; z: number; x: number; y: number; size: number };
+  | { type: "tile"; id: number; z: number; x: number; y: number; size: number }
+  /** sun direction: true azimuth / elevation (rad) */
+  | { type: "shadow"; id: number; rid: number; sunAz: number; sunEl: number };
 
 export type FromWorker =
   | { type: "ready"; attribution: string[] }
   | { type: "progress"; id: number; stage: "tiles" | "cast"; done: number; total: number; preview: boolean }
   | ResultMsg
   | { type: "tile"; id: number; pixels: Uint8ClampedArray | null }
+  /** per visible sample: 0 = in shadow … 255 = in full sun (null: result no longer current) */
+  | { type: "shadow"; id: number; rid: number; lit: Uint8Array | null; ms: number }
   | { type: "error"; id: number; message: string };

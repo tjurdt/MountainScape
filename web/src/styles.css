@@ -44,45 +44,60 @@ body {
     sans-serif;
   display: grid;
   grid-template-rows: auto 1fr;
+  height: 100dvh;
   overflow: hidden;
+  -webkit-tap-highlight-color: transparent;
 }
 button,
 input {
   font: inherit;
   color: inherit;
 }
+[hidden] {
+  display: none !important;
+}
 
 /* ---- header ---- */
 .bar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
   padding: 8px 16px;
+  padding-top: max(8px, env(safe-area-inset-top));
+  padding-left: max(16px, env(safe-area-inset-left));
+  padding-right: max(16px, env(safe-area-inset-right));
   background: var(--panel);
   border-bottom: 1px solid var(--line);
   position: relative;
   z-index: 1000;
 }
 .brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   font-size: 16px;
   font-weight: 700;
   margin: 0;
   letter-spacing: 0.01em;
   white-space: nowrap;
 }
-.brand span {
+.brand img {
+  border-radius: 6px;
+  display: block;
+}
+.brand-zh {
   color: var(--accent);
   font-weight: 600;
 }
 .search {
   position: relative;
-  flex: 1 1 240px;
-  max-width: 380px;
+  flex: 1 1 220px;
+  max-width: 360px;
+  min-width: 0;
 }
 .search input {
   width: 100%;
-  padding: 6px 10px;
+  padding: 7px 10px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--bg);
@@ -90,6 +105,7 @@ input {
 .search input:focus-visible,
 .eye input:focus-visible,
 button:focus-visible,
+.splitter:focus-visible,
 .pano-canvas:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
@@ -106,17 +122,14 @@ button:focus-visible,
   border: 1px solid var(--line);
   border-radius: 8px;
   box-shadow: var(--shadow);
-  max-height: 320px;
+  max-height: min(320px, 60dvh);
   overflow: auto;
-}
-#suggest[hidden] {
-  display: none;
 }
 #suggest li {
   display: flex;
   justify-content: space-between;
   gap: 12px;
-  padding: 6px 8px;
+  padding: 8px;
   border-radius: 6px;
   cursor: pointer;
 }
@@ -127,6 +140,13 @@ button:focus-visible,
 #suggest small {
   color: var(--muted);
 }
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 8px 10px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
 .eye {
   display: flex;
   align-items: center;
@@ -136,12 +156,15 @@ button:focus-visible,
 }
 .eye input {
   width: 72px;
-  padding: 5px 6px;
+  padding: 6px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--bg);
 }
 .bar button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   padding: 6px 12px;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -152,11 +175,25 @@ button:focus-visible,
 .bar button:hover {
   border-color: var(--accent);
 }
+.bar button[aria-pressed="true"]:not(.seg button) {
+  background: color-mix(in srgb, #f0b429 26%, var(--bg));
+  border-color: #d39b1c;
+}
 .bar button.link {
   border: none;
   background: none;
   color: var(--accent);
   padding: 6px 4px;
+  margin-left: auto;
+}
+.icon-btn {
+  justify-content: center;
+  width: 40px;
+  height: 38px;
+  padding: 0 !important;
+}
+.menu-btn {
+  display: none !important;
 }
 .seg {
   display: inline-flex;
@@ -173,18 +210,6 @@ button:focus-visible,
   background: var(--accent) !important;
   color: var(--accent-ink);
 }
-.status {
-  color: var(--muted);
-  font-size: 13px;
-  margin-left: auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.status[data-busy] {
-  color: var(--busy);
-}
 
 /* ---- layout ---- */
 .layout {
@@ -194,12 +219,112 @@ button:focus-visible,
 }
 .pano {
   position: relative;
-  height: clamp(240px, 46vh, 600px);
+  height: var(--pano-h, 48%);
+  min-height: 140px;
   flex: none;
   background: #dfe9f2;
   overflow: hidden;
   touch-action: none;
   user-select: none;
+  -webkit-user-select: none;
+}
+.splitter {
+  flex: none;
+  height: 12px;
+  margin: -6px 0;
+  position: relative;
+  z-index: 900;
+  cursor: row-resize;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.splitter span {
+  width: 44px;
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(20, 30, 40, 0.45);
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.7);
+}
+.splitter:hover span,
+.splitter.dragging span {
+  background: var(--accent);
+}
+.status {
+  position: absolute;
+  left: 10px;
+  top: 8px;
+  z-index: 4;
+  max-width: calc(100% - 20px);
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(14, 22, 30, 0.6);
+  color: #eef3f6;
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.status:empty {
+  display: none;
+}
+.status[data-busy] {
+  background: rgba(120, 66, 14, 0.78);
+}
+.lightbar {
+  position: absolute;
+  left: 50%;
+  bottom: 32px;
+  transform: translateX(-50%);
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: min(720px, calc(100% - 16px));
+  padding: 6px 10px;
+  border-radius: 12px;
+  background: rgba(14, 22, 30, 0.72);
+  color: #eef3f6;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  font-size: 13px;
+}
+.lightbar input[type="date"] {
+  padding: 4px 6px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.1);
+  color: inherit;
+  color-scheme: dark;
+}
+.lightbar input[type="range"] {
+  flex: 1;
+  min-width: 80px;
+  accent-color: #f0b429;
+  height: 28px;
+}
+.lightbar output {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  min-width: 3.2em;
+}
+.lightbar button {
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.1);
+  color: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.lightbar .sun-info {
+  border: none;
+  background: none;
+  padding: 2px 4px;
+  font-size: 12px;
+  color: #f5d48a;
 }
 .pano-canvas {
   display: block;
@@ -395,29 +520,130 @@ button:focus-visible,
 }
 
 /* ---- small screens ---- */
-@media (max-width: 720px) {
-  .bar {
-    padding: 8px 12px;
-    gap: 6px 8px;
-  }
+/* controls collapse into a drop-down panel when the header gets crowded */
+@media (max-width: 1080px) {
   .search {
-    order: 10;
-    flex-basis: 100%;
     max-width: none;
   }
-  .status {
-    order: 11;
-    flex-basis: 100%;
-    margin-left: 0;
+  .menu-btn {
+    display: inline-flex !important;
+  }
+  /* the controls become a drop-down panel */
+  .controls {
+    position: absolute;
+    top: 100%;
+    right: max(8px, env(safe-area-inset-right));
+    left: auto;
+    width: min(320px, calc(100vw - 16px));
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 14px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    box-shadow: var(--shadow);
+    visibility: hidden;
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(-6px);
+    transition:
+      opacity 0.15s,
+      transform 0.15s,
+      visibility 0s 0.15s;
+  }
+  .controls.open {
+    visibility: visible;
+    opacity: 1;
+    pointer-events: auto;
+    transform: none;
+    transition:
+      opacity 0.15s,
+      transform 0.15s;
+  }
+  .controls > * {
+    min-height: 44px;
+  }
+  .controls button,
+  .controls .seg {
+    justify-content: center;
+  }
+  .controls .seg button {
+    flex: 1;
+  }
+  .eye {
+    justify-content: space-between;
+  }
+  .eye input {
+    font-size: 16px;
+    width: 96px;
   }
   .bar button.link {
-    margin-left: auto;
+    margin-left: 0;
   }
-  .pano {
-    height: clamp(220px, 40vh, 420px);
+}
+@media (max-width: 760px) {
+  .bar {
+    gap: 8px;
+    padding: 6px 10px;
+    padding-top: max(6px, env(safe-area-inset-top));
+    padding-left: max(10px, env(safe-area-inset-left));
+    padding-right: max(10px, env(safe-area-inset-right));
+  }
+  .brand-en,
+  .brand-zh {
+    display: none;
+  }
+  .search {
+    max-width: none;
+  }
+  .search input {
+    font-size: 16px; /* no zoom-on-focus on iOS */
+    padding: 8px 10px;
   }
   .pano-hint,
   .map-hint {
+    display: none;
+  }
+  .lightbar {
+    flex-wrap: wrap;
+    bottom: 28px;
+    gap: 2px 6px;
+    padding: 4px 8px 2px;
+    font-size: 12px;
+  }
+  .lightbar input[type="date"] {
+    padding: 2px 4px;
+    font-size: 12px;
+    max-width: 128px;
+  }
+  .lightbar .sun-info {
+    flex: 1;
+    text-align: left;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .lightbar input[type="range"] {
+    order: 5;
+    flex-basis: 100%;
+    height: 24px;
+  }
+  .legend {
+    bottom: 22px;
+    font-size: 11px;
+    padding: 4px 8px;
+  }
+  .leaflet-control-layers-toggle {
+    width: 40px !important;
+    height: 40px !important;
+  }
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  .brand-en {
+    display: none;
+  }
+  .legend {
     display: none;
   }
 }

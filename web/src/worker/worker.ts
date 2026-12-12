@@ -5,6 +5,7 @@ import { convergence, toTM } from "../geo/tm2";
 import { ensureTiles, tilesNeeded } from "../terrain/loader";
 import { existingTiles, Manifest, TerrainStore, TileKey } from "../terrain/tiles";
 import { renderOverlayTile } from "../view/overlay";
+import { computeShadows } from "../view/shadow";
 import { cast, CastParams, CastResult, DEFAULT_CAST, PeakInput, visiblePeaks } from "../view/raycast";
 import type { FromWorker, PeaksData, ResultMsg, ToWorker } from "./protocol";
 
@@ -18,6 +19,8 @@ let peaks: PeakInput[] = [];
 let ready: Promise<void>;
 let latest = 0; // id of the newest compute request; older ones are abandoned
 let current: CastResult | null = null;
+let currentRid = 0; // id of `current`, echoed by shadow requests
+let ridSeq = 0;
 
 const post = (msg: FromWorker, transfer: Transferable[] = []) => self.postMessage(msg, transfer);
 
@@ -40,11 +43,12 @@ async function fetchTile(level: number, col: number, row: number): Promise<Uint8
   return new Uint8Array(await res.arrayBuffer());
 }
 
-function toMessage(id: number, r: CastResult, preview: boolean, lon: number, lat: number, ms: number): ResultMsg {
+function toMessage(id: number, rid: number, r: CastResult, preview: boolean, lon: number, lat: number, ms: number): ResultMsg {
   const p = r.params;
   return {
     type: "result",
     id,
+    rid,
     preview,
     x: p.x,
     y: p.y,
@@ -61,6 +65,9 @@ function toMessage(id: number, r: CastResult, preview: boolean, lon: number, lat
     offsets: r.offsets.slice(),
     dist: r.dist.slice(),
     angle: r.angle.slice(),
+    elev: r.elev.slice(),
+    gx: r.gx.slice(),
+    gy: r.gy.slice(),
     horizon: r.horizon.slice(),
     end: r.end.slice(),
     peaks: visiblePeaks(r, peaks),
@@ -99,8 +106,9 @@ async function compute(id: number, lon: number, lat: number, eye: number): Promi
     const ms = performance.now() - t0;
     if (id !== latest) return;
     current = r;
-    const msg = toMessage(id, r, preview, lon, lat, ms);
-    post(msg, [msg.offsets.buffer, msg.dist.buffer, msg.angle.buffer, msg.horizon.buffer, msg.end.buffer]);
+    currentRid = ++ridSeq;
+    const msg = toMessage(id, currentRid, r, preview, lon, lat, ms);
+    post(msg, [msg.offsets, msg.dist, msg.angle, msg.elev, msg.gx, msg.gy, msg.horizon, msg.end].map((a) => a.buffer));
   }
 }
 
@@ -117,5 +125,13 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
   } else if (msg.type === "tile") {
     const pixels = current ? renderOverlayTile(current, msg.z, msg.x, msg.y, msg.size) : null;
     post({ type: "tile", id: msg.id, pixels }, pixels ? [pixels.buffer] : []);
+  } else if (msg.type === "shadow") {
+    if (!current || msg.rid !== currentRid) {
+      post({ type: "shadow", id: msg.id, rid: msg.rid, lit: null, ms: 0 });
+      return;
+    }
+    const t0 = performance.now();
+    const lit = computeShadows(store, current, msg.sunAz, msg.sunEl);
+    post({ type: "shadow", id: msg.id, rid: msg.rid, lit, ms: performance.now() - t0 }, [lit.buffer]);
   }
 };

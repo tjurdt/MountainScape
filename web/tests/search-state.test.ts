@@ -32,8 +32,15 @@ describe("search", () => {
 
 describe("URL state", () => {
   it("round-trips", () => {
-    const s = { lat: 23.47, lon: 120.957, eye: 2, az: 45, fov: 90 };
+    const s = { lat: 23.47, lon: 120.957, eye: 2, az: 45, fov: 90, light: null };
     expect(parseHash(formatHash(s))).toEqual(s);
+  });
+  it("round-trips the lighting time and stays compatible with old links", () => {
+    const s = { lat: 23.47, lon: 120.957, eye: 2, az: 45, fov: 90, light: { year: 2026, month: 1, day: 5, minutes: 17 * 60 + 25 } };
+    expect(formatHash(s)).toBe("#23.47000,120.95700,2,45,90,202601051725");
+    expect(parseHash(formatHash(s))).toEqual(s);
+    expect(parseHash("#23.47,120.957,2,45,90")?.light).toBeNull();
+    expect(parseHash("#23.47,120.957,2,45,90,2026130512")?.light).toBeNull();
   });
   it("rejects garbage and out-of-area points", () => {
     expect(parseHash("#hello")).toBeNull();

@@ -1,7 +1,19 @@
 // Panorama view: renders a CastResult as an equirectangular image with peak labels.
 
-import { distanceColor, naturalColor, RGB, SKY_HORIZON, SKY_TOP } from "../view/palette";
-import { CastResult, rayIndex, sampleAtAngle, VisiblePeak } from "../view/raycast";
+import { distanceColor } from "../view/palette";
+import { CastResult, rayIndex, sampleAtAngle, stepAt, VisiblePeak } from "../view/raycast";
+import {
+  COVER,
+  farmTint,
+  hash2,
+  LightSpec,
+  Prepared,
+  prepareDistance,
+  prepareNatural,
+  SkyModel,
+  STANDARD_SUN,
+  textureAt,
+} from "../view/shade";
 import type { PeaksData } from "../worker/protocol";
 import { LabelCandidate, placeLabels, PlacedLabel } from "./labels";
 import { samplePoint } from "./result";
@@ -27,7 +39,8 @@ export interface HoverInfo {
   elev: number;
   /** terrain point under the cursor, null for sky */
   ground: { lon: number; lat: number; h: number; d: number } | null;
-  peak: { index: number; name: string; ele: number; dist: number } | null;
+  /** elev: elevation angle of the summit as seen from the observer (rad) */
+  peak: { index: number; name: string; ele: number; dist: number; elev: number } | null;
 }
 
 export interface PanoramaEvents {
@@ -59,6 +72,14 @@ export class Panorama {
   private frame = 0;
   mode: ColorMode = "natural";
   view: PanoView = { az: 0, fov: 100 * DEG, top: 12 * DEG };
+  private light: LightSpec = { sunAz: STANDARD_SUN.az, sunEl: STANDARD_SUN.el, month: new Date().getMonth() + 1, realistic: false };
+  private sky = new SkyModel(this.light);
+  private prepared: Prepared | null = null;
+  private lit: Uint8Array | null = null;
+  /** id of the worker result shown (shadow replies must match it) */
+  rid = -1;
+  private interacting = false;
+  private idleTimer = 0;
 
   constructor(
     private host: HTMLElement,
@@ -87,11 +108,42 @@ export class Panorama {
     this.data = d;
   }
 
-  setResult(r: CastResult, peaks: VisiblePeak[], fit: boolean): void {
+  setResult(r: CastResult, peaks: VisiblePeak[], fit: boolean, rid = this.rid): void {
+    if (r !== this.r) {
+      this.lit = null;
+      this.prepared = null;
+    }
     this.r = r;
+    this.rid = rid;
     this.peaks = peaks;
     if (fit) this.fitVertical();
     this.invalidate();
+  }
+
+  /** Sun / season for the natural colours. */
+  setLight(l: LightSpec): void {
+    this.light = l;
+    this.sky = new SkyModel(l);
+    this.prepared = null;
+    this.invalidate();
+  }
+
+  /** Cast-shadow factors from the worker for result `rid`. */
+  setShadows(rid: number, lit: Uint8Array): void {
+    if (rid !== this.rid || !this.r || lit.length !== this.r.dist.length) return;
+    this.lit = lit;
+    this.prepared = null;
+    this.invalidate();
+  }
+
+  /** Render at reduced resolution until input has been idle for a moment. */
+  poke(): void {
+    this.interacting = true;
+    clearTimeout(this.idleTimer);
+    this.idleTimer = window.setTimeout(() => {
+      this.interacting = false;
+      this.invalidate();
+    }, 180);
   }
 
   setView(v: Partial<PanoView>, notify = true): void {
@@ -106,6 +158,7 @@ export class Panorama {
 
   setMode(m: ColorMode): void {
     this.mode = m;
+    this.prepared = null;
     this.invalidate();
   }
 
@@ -171,81 +224,184 @@ export class Panorama {
   // ---- rendering -------------------------------------------------------------------------
 
   private renderTerrain(): void {
-    const W = this.canvas.width;
-    const H = this.canvas.height;
+    const q = this.interacting ? 0.5 : 1;
+    const W = Math.max(1, Math.round(this.canvas.width * q));
+    const H = Math.max(1, Math.round(this.canvas.height * q));
     this.terrain.width = W;
     this.terrain.height = H;
     const tctx = this.terrain.getContext("2d")!;
     const img = tctx.createImageData(W, H);
     const px = img.data;
-    const sd = this.scale / this.dpr; // rad per device pixel
+    const toCss = 1 / (this.dpr * q);
+    const sd = this.scale * toCss; // rad per render pixel
     const top = this.view.top;
     this.topY = new Float32Array(this.w + 1).fill(this.h);
-
-    // sky colour per row
-    const sky: RGB[] = new Array(H);
-    for (let Y = 0; Y < H; Y++) {
-      const a = top - (Y + 0.5) * sd;
-      const t = Math.min(1, Math.max(0, a / (25 * DEG)));
-      sky[Y] = [
-        SKY_HORIZON[0] + (SKY_TOP[0] - SKY_HORIZON[0]) * t,
-        SKY_HORIZON[1] + (SKY_TOP[1] - SKY_HORIZON[1]) * t,
-        SKY_HORIZON[2] + (SKY_TOP[2] - SKY_HORIZON[2]) * t,
-      ];
-    }
+    const natural = this.mode === "natural";
+    const sky = this.sky;
     const r = this.r;
-    const color = this.mode === "natural" ? naturalColor : distanceColor;
-    // colour cache by quantised distance (log scale)
-    const cache = new Map<number, RGB>();
-    const colOf = (d: number): RGB => {
-      const key = Math.round(Math.log(Math.max(d, 20)) * 60);
-      let c = cache.get(key);
-      if (!c) {
-        c = color(Math.exp(key / 60));
-        cache.set(key, c);
+    if (r && !this.prepared) {
+      this.prepared = natural ? prepareNatural(r, this.light, sky, this.lit) : prepareDistance(r, distanceColor);
+    }
+    const prep = this.prepared;
+
+    // Sky on a coarse lattice (it varies slowly), bilinear in between.
+    const G = 8;
+    const gw = Math.ceil(W / G) + 1;
+    const gh = Math.ceil(H / G) + 1;
+    const grid = new Float32Array(gw * gh * 3);
+    const tmp = [0, 0, 0];
+    for (let gy = 0; gy < gh; gy++) {
+      const el = top - gy * G * sd;
+      for (let gx = 0; gx < gw; gx++) {
+        sky.sky(norm(this.view.az + (gx * G - W / 2) * sd), el, tmp);
+        const o = (gy * gw + gx) * 3;
+        grid[o] = tmp[0];
+        grid[o + 1] = tmp[1];
+        grid[o + 2] = tmp[2];
       }
-      return c;
-    };
+    }
+    // Sun disc (drawn into the sky only, so terrain hides it).
+    const realistic = natural && sky.realistic;
+    const sunR = Math.max(0.0047, 2.2 * sd);
+    const dir = sky.key.dir;
+    const sunCol = dir[0] > 0 ? [255, 214 + 41 * Math.min(1, dir[1] / dir[0]), 170 + 85 * Math.min(1, dir[2] / dir[0])] : [255, 220, 180];
+    const night = realistic ? 1 - Math.min(1, Math.max(0, (sky.sunEl / DEG + 12) / 6)) : 0;
+
+    const p = r?.params;
+    const sunGlint = realistic && sky.sunEl > 0 ? Math.min(1, sky.sunEl / (2 * DEG)) * (1 - Math.min(1, Math.max(0, (sky.sunEl / DEG - 20) / 40))) : 0;
 
     for (let X = 0; X < W; X++) {
       const az = norm(this.view.az + (X + 0.5 - W / 2) * sd);
       let o0 = 0;
       let o1 = 0;
-      if (r) {
+      let sinG = 0;
+      let cosG = 1;
+      if (r && p) {
         const j = rayIndex(az, r.rays);
         o0 = r.offsets[j];
         o1 = r.offsets[j + 1];
+        const g = az - p.convergence;
+        sinG = Math.sin(g);
+        cosG = Math.cos(g);
       }
+      const gxf = X / G;
+      const gx0 = Math.min(gw - 2, Math.floor(gxf));
+      const fx = gxf - gx0;
+      const dAzSun = wrapPi(az - sky.sunAz);
+      const nearSunCol = realistic && Math.abs(dAzSun) < sunR * 3 + 0.02;
       let k = o1 - 1;
       let inTerrain = false;
       for (let Y = 0; Y < H; Y++) {
         const i = (Y * W + X) * 4;
         const a = top - (Y + 0.5) * sd;
-        if (!r || k < o0 || a > r.angle[o1 - 1]) {
-          const c = sky[Y];
-          px[i] = c[0];
-          px[i + 1] = c[1];
-          px[i + 2] = c[2];
+        if (!r || !prep || k < o0 || a > r.angle[o1 - 1]) {
+          const gyf = Y / G;
+          const gy0 = Math.min(gh - 2, Math.floor(gyf));
+          const fy = gyf - gy0;
+          const b0 = (gy0 * gw + gx0) * 3;
+          const b1 = b0 + gw * 3;
+          for (let c = 0; c < 3; c++) {
+            const top0 = grid[b0 + c] + (grid[b0 + 3 + c] - grid[b0 + c]) * fx;
+            const bot0 = grid[b1 + c] + (grid[b1 + 3 + c] - grid[b1 + c]) * fx;
+            px[i + c] = top0 + (bot0 - top0) * fy;
+          }
+          if (nearSunCol) {
+            const ang = sky.sunAngle(az, a);
+            if (ang < sunR * 1.6) {
+              const t = Math.min(1, Math.max(0, (sunR * 1.6 - ang) / (sunR * 0.6)));
+              for (let c = 0; c < 3; c++) px[i + c] += (sunCol[c] - px[i + c]) * t;
+            }
+          }
+          if (night > 0 && a > 0) {
+            // stars: fixed to the sky grid, fainter near the horizon
+            const sx = Math.floor(az / 0.0021);
+            const sy = Math.floor(a / 0.0021);
+            const hv = hash2(sx, sy + 7777);
+            if (hv < 0.0025) {
+              const b = night * (0.4 + 0.6 * (hv / 0.0025)) * Math.min(1, a / 0.1) * 200;
+              px[i] += b;
+              px[i + 1] += b;
+              px[i + 2] += b * 0.95;
+            }
+          }
           px[i + 3] = 255;
           continue;
         }
         const prev = k;
         while (k > o0 && r.angle[k - 1] >= a) k--;
         const d = r.dist[k];
-        let c = colOf(d);
+        const o = k * 3;
+        let cr = prep.rgb[o];
+        let cg = prep.rgb[o + 1];
+        let cb = prep.rgb[o + 2];
+        const cls = prep.cls[k];
+        // Where the pixel falls between this sample and the one below it (t: 0 at the lower
+        // sample, 1 at this one), and the ground distance there.
+        let dp = d;
+        if (p) {
+          const step = stepAt(d, p);
+          if (k > o0) {
+            const a0 = r.angle[k - 1];
+            const t = r.angle[k] > a0 ? (a - a0) / (r.angle[k] - a0) : 1;
+            if (r.dist[k] - r.dist[k - 1] <= step * 1.6) {
+              // contiguous ground: blend the two samples so nearby slopes shade smoothly
+              const q = (k - 1) * 3;
+              cr = prep.rgb[q] + (cr - prep.rgb[q]) * t;
+              cg = prep.rgb[q + 1] + (cg - prep.rgb[q + 1]) * t;
+              cb = prep.rgb[q + 2] + (cb - prep.rgb[q + 2]) * t;
+              dp = r.dist[k - 1] + (d - r.dist[k - 1]) * t;
+            } else dp = d + (t - 0.5) * step;
+          } else if (a < r.angle[k]) {
+            // below the first sample: the ground at the observer's feet
+            const ta = Math.tan(-a);
+            dp = ta > 0 ? Math.min(d, Math.max(0.5, (r.h0 - r.ground) / ta)) : d;
+          }
+        }
+        if (cls !== 255 && p) {
+          const wx = p.x + dp * sinG;
+          const wy = p.y + dp * cosG;
+          const trn = prep.tr[k] / 255;
+          const m = 1 + (textureAt(cls, wx, wy, sd * dp) - 1) * trn;
+          cr *= m;
+          cg *= m;
+          cb *= m;
+          if (cls === COVER.farm && dp < 40000) {
+            const tint = farmTint(wx, wy);
+            const w = 0.7 * trn * Math.min(1, 15 / (sd * dp)); // parcels fade once smaller than a pixel
+            if (tint === 1) {
+              cr += (cr * 0.86 - cr) * w;
+              cg += (cg * 0.9 - cg) * w;
+              cb += (cb * 1.12 - cb) * w;
+            } else if (tint === 2) {
+              const grey = (cr + cg + cb) / 3 + 10;
+              cr += (grey - cr) * w * 0.8;
+              cg += (grey - cg) * w * 0.8;
+              cb += (grey - cb) * w * 0.8;
+            }
+          } else if (cls === COVER.water && sunGlint > 0) {
+            // glitter path under the sun
+            const g = Math.exp(-((dAzSun / (0.035 + 0.6 * Math.max(0, -a))) ** 2));
+            if (g > 0.02) {
+              const sparkle = hash2(Math.floor(wx / 6), Math.floor(wy / 3)) > 0.55 ? 1 : 0.35;
+              const s = g * sunGlint * sparkle * trn;
+              cr += (255 - cr) * s;
+              cg += (240 - cg) * s;
+              cb += (215 - cb) * s;
+            }
+          }
+        }
         let shade = 1;
         if (!inTerrain) {
           inTerrain = true;
-          shade = 0.62; // skyline
-          const cx = Math.floor(X / this.dpr);
-          if (Y / this.dpr < this.topY[cx]) this.topY[cx] = Y / this.dpr;
+          shade = natural ? 0.9 : 0.62; // skyline
+          const cx = Math.floor(X * toCss);
+          if (Y * toCss < this.topY[cx]) this.topY[cx] = Y * toCss;
         } else if (k !== prev && r.dist[prev] > d * 1.25 + 150) {
-          shade = 0.68; // top edge of a nearer ridge in front of a farther one
+          shade = natural ? 0.86 : 0.68; // top edge of a nearer ridge in front of a farther one
         }
-        if (shade !== 1) c = [c[0] * shade, c[1] * shade, c[2] * shade];
-        px[i] = c[0];
-        px[i + 1] = c[1];
-        px[i + 2] = c[2];
+        px[i] = cr * shade;
+        px[i + 1] = cg * shade;
+        px[i + 2] = cb * shade;
         px[i + 3] = 255;
       }
     }
@@ -286,7 +442,8 @@ export class Panorama {
   private compose(): void {
     const ctx = this.ctx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.drawImage(this.terrain, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(this.terrain, 0, 0, this.canvas.width, this.canvas.height);
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     this.drawHorizonLine(ctx);
     this.drawLabels(ctx);
@@ -405,8 +562,9 @@ export class Panorama {
     const i = sampleAtAngle(r, j, elev);
     const ground = i >= 0 ? samplePoint(r, j, i) : null;
     const l = this.hoveredLabel();
+    const vp = l ? this.peaks.find((p) => p.index === l.index) : undefined;
     const peak =
-      l && this.data ? { index: l.index, name: l.name, ele: this.data.ele[l.index], dist: l.dist } : null;
+      l && vp && this.data ? { index: l.index, name: l.name, ele: this.data.ele[l.index], dist: l.dist, elev: vp.elev } : null;
     return { az, elev, ground, peak };
   }
 
@@ -422,6 +580,7 @@ export class Panorama {
 
     c.addEventListener("pointerdown", (e) => {
       c.setPointerCapture(e.pointerId);
+      this.poke();
       const p = local(e);
       pointers.set(e.pointerId, p);
       if (pointers.size === 1) drag = { ...p, az: this.view.az, top: this.view.top, moved: false };
@@ -434,6 +593,7 @@ export class Panorama {
     c.addEventListener("pointermove", (e) => {
       const p = local(e);
       if (pointers.has(e.pointerId)) pointers.set(e.pointerId, p);
+      if (pointers.size > 0) this.poke();
       if (pinch && pointers.size === 2) {
         const [a, b] = [...pointers.values()];
         const d = Math.hypot(a.x - b.x, a.y - b.y);
@@ -478,6 +638,7 @@ export class Panorama {
       "wheel",
       (e) => {
         e.preventDefault();
+        this.poke();
         const p = local(e);
         const s = this.scale;
         const azAt = this.view.az + (p.x - this.w / 2) * s;
@@ -501,6 +662,7 @@ export class Panorama {
       };
       if (k[e.key]) {
         e.preventDefault();
+        this.poke();
         k[e.key]();
       }
     });

@@ -33,20 +33,3 @@ function ramp(stops: { km: number; rgb: RGB }[], km: number): RGB {
 export function distanceColor(m: number): RGB {
   return ramp(DIST_STOPS, m / 1000);
 }
-
-/** "Natural" panorama: dark near ridges fading into pale haze with distance. */
-const NATURAL: { km: number; rgb: RGB }[] = [
-  { km: 0.3, rgb: [44, 60, 44] },
-  { km: 3, rgb: [58, 78, 70] },
-  { km: 12, rgb: [82, 104, 112] },
-  { km: 40, rgb: [118, 140, 160] },
-  { km: 100, rgb: [158, 176, 196] },
-  { km: 220, rgb: [196, 208, 222] },
-];
-
-export function naturalColor(m: number): RGB {
-  return ramp(NATURAL, m / 1000);
-}
-
-export const SKY_TOP: RGB = [120, 166, 210];
-export const SKY_HORIZON: RGB = [226, 236, 244];

@@ -3,8 +3,9 @@ import { MapView } from "./ui/map";
 import { Panorama, PanoView } from "./ui/panorama";
 import { pointAt, toCastResult } from "./ui/result";
 import { searchPeaks, SearchHit } from "./ui/search";
-import { AppState, DEFAULT_STATE, formatHash, parseHash } from "./ui/state";
+import { AppState, DEFAULT_STATE, formatHash, LightTime, parseHash } from "./ui/state";
 import { DIST_STOPS } from "./view/palette";
+import { sunPosition, sunTimes, taiwanTime, toTaiwanParts } from "./view/sun";
 import type { CastResult, VisiblePeak } from "./view/raycast";
 import type { FromWorker, PeaksData, ResultMsg } from "./worker/protocol";
 
@@ -23,6 +24,9 @@ let current: { r: CastResult; msg: ResultMsg } | null = null;
 let visible: VisiblePeak[] = [];
 let reqId = 0;
 let fittedFor = -1;
+let shadowSeq = 0;
+let shadowBusy = false;
+let shadowWanted = false;
 
 // ---- worker ---------------------------------------------------------------------------------
 
@@ -56,6 +60,17 @@ worker.onmessage = (ev: MessageEvent<FromWorker>) => {
       delete status.dataset.busy;
       console.error(m.message);
       break;
+    case "shadow":
+      shadowBusy = false;
+      if (import.meta.env.DEV) console.debug(`shadows: ${m.ms.toFixed(0)} ms, ${m.lit?.length ?? 0} samples`);
+      if (m.lit) pano.setShadows(m.rid, m.lit);
+      if (m.lit && current && m.rid === current.msg.rid && !current.msg.preview && status.dataset.shadow) {
+        delete status.dataset.shadow;
+        delete status.dataset.busy;
+        status.textContent = status.dataset.done ?? "";
+      }
+      if (shadowWanted) requestShadows();
+      break;
     case "ready":
       break;
   }
@@ -76,7 +91,8 @@ const pano = new Panorama($("#pano"), {
     const obs: [number, number] = [current.msg.lon, current.msg.lat];
     if (info.peak && peaksData) {
       const i = info.peak.index;
-      tip.innerHTML = `<b>${escapeHtml(info.peak.name)}</b> ${peaksData.ele[i].toLocaleString()} m<br>${fmtKm(info.peak.dist)} · 方位 ${az}°`;
+      const paz = ((((peakAz(i) ?? info.az) / DEG) % 360) + 360) % 360;
+      tip.innerHTML = `<b>${escapeHtml(info.peak.name)}</b> ${peaksData.ele[i].toLocaleString()} m<br>${fmtKm(info.peak.dist)} · 方位 ${paz.toFixed(1)}° · 仰角 ${fmtAngle(info.peak.elev)}`;
       map.highlightPeak(peaksData.lon[i], peaksData.lat[i]);
       map.showHover(obs, [peaksData.lon[i], peaksData.lat[i]]);
     } else if (info.ground) {
@@ -132,6 +148,7 @@ function writeHash(): void {
 
 function compute(): void {
   reqId++;
+  delete status.dataset.shadow;
   status.textContent = "載入地形…";
   status.dataset.busy = "1";
   worker.postMessage({ type: "compute", id: reqId, lon: state.lon, lat: state.lat, eye: state.eye });
@@ -142,6 +159,7 @@ function setObserver(lon: number, lat: number, pan: boolean): void {
   map.setObserver(lon, lat, pan);
   writeHash();
   compute();
+  if (state.light) syncLightUi();
 }
 
 function onResult(m: ResultMsg): void {
@@ -149,7 +167,8 @@ function onResult(m: ResultMsg): void {
   current = { r, msg: m };
   visible = m.peaks;
   // Fit on the first (preview) result, and again on the final one unless the user tilted meanwhile.
-  pano.setResult(r, visible, fittedFor !== m.id || (!m.preview && !pano.userTilted));
+  pano.setResult(r, visible, fittedFor !== m.id || (!m.preview && !pano.userTilted), m.rid);
+  applyLight();
   fittedFor = m.id;
   map.refreshOverlay();
   updateWedge(pano.view);
@@ -159,8 +178,117 @@ function onResult(m: ResultMsg): void {
   }
   delete status.dataset.busy;
   const nearest = nearestPeakName(m.lon, m.lat);
-  status.textContent = `${nearest ? `${nearest}附近 · ` : ""}地面 ${Math.round(m.ground).toLocaleString()} m · 看得到 ${visible.length} 座山 · ${(m.ms / 1000).toFixed(1)} 秒`;
+  const done = `${nearest ? `${nearest}附近 · ` : ""}地面 ${Math.round(m.ground).toLocaleString()} m · 看得到 ${visible.length} 座山 · ${(m.ms / 1000).toFixed(1)} 秒`;
+  status.dataset.done = done;
+  if (state.light && lightSunUp()) {
+    status.dataset.shadow = "1";
+    status.dataset.busy = "1";
+    status.textContent = "計算山的陰影…";
+  } else status.textContent = done;
 }
+
+// ---- lighting mode --------------------------------------------------------------------------
+
+const lightBtn = $<HTMLButtonElement>("#light");
+const lightbar = $<HTMLDivElement>("#lightbar");
+const ldate = $<HTMLInputElement>("#ldate");
+const ltime = $<HTMLInputElement>("#ltime");
+const ltimeOut = $<HTMLOutputElement>("#ltime-out");
+const lsun = $<HTMLButtonElement>("#lsun");
+
+const hhmm = (min: number) => `${String(Math.floor(min / 60) % 24).padStart(2, "0")}:${String(Math.round(min) % 60).padStart(2, "0")}`;
+const nowLight = (): LightTime => {
+  const t = toTaiwanParts(new Date());
+  return { ...t, minutes: Math.round(t.minutes / 5) * 5 };
+};
+function lightSun(): { az: number; el: number } | null {
+  const l = state.light;
+  return l ? sunPosition(taiwanTime(l.year, l.month, l.day, l.minutes), state.lat, state.lon) : null;
+}
+function lightSunUp(): boolean {
+  const s = lightSun();
+  return !!s && s.el > -0.01;
+}
+
+/** Push the current light settings to the panorama (and ask the worker for shadows). */
+function applyLight(): void {
+  const s = lightSun();
+  const today = toTaiwanParts(new Date());
+  pano.setLight(
+    s && state.light
+      ? { sunAz: s.az, sunEl: s.el, month: state.light.month, realistic: true }
+      : { sunAz: 0, sunEl: 0, month: today.month, realistic: false },
+  );
+  if (s) requestShadows();
+}
+
+function requestShadows(): void {
+  const s = lightSun();
+  if (!s || !current || s.el <= -0.01) return;
+  if (shadowBusy) {
+    shadowWanted = true;
+    return;
+  }
+  shadowBusy = true;
+  shadowWanted = false;
+  worker.postMessage({ type: "shadow", id: ++shadowSeq, rid: current.msg.rid, sunAz: s.az, sunEl: s.el });
+}
+
+function syncLightUi(): void {
+  const l = state.light;
+  lightBtn.setAttribute("aria-pressed", String(!!l));
+  lightbar.hidden = !l;
+  if (!l) return;
+  const p2 = (v: number) => String(v).padStart(2, "0");
+  ldate.value = `${l.year}-${p2(l.month)}-${p2(l.day)}`;
+  ltime.value = String(l.minutes);
+  ltimeOut.value = hhmm(l.minutes);
+  const s = lightSun()!;
+  const t = sunTimes(l.year, l.month, l.day, state.lat, state.lon);
+  const both = t.rise !== null && t.set !== null;
+  if (matchMedia("(max-width: 760px)").matches) {
+    // narrow: one short line
+    const rs = both ? `${hhmm(t.rise!)}–${hhmm(t.set!)}` : "";
+    lsun.textContent = s.el > -0.01 ? `☀${Math.round(s.el / DEG)}° ${rs}` : `☾ ${rs}`;
+  } else {
+    const rs = both ? `日出 ${hhmm(t.rise!)} · 日落 ${hhmm(t.set!)}` : "";
+    lsun.textContent = s.el > -0.01 ? `☀ ${Math.round(s.az / DEG)}° 仰角 ${Math.round(s.el / DEG)}° · ${rs}` : `太陽在地平線下 · ${rs}`;
+  }
+  lsun.title = `太陽方位 ${Math.round(s.az / DEG)}°、仰角 ${(s.el / DEG).toFixed(1)}°${both ? `；日出 ${hhmm(t.rise!)}、日落 ${hhmm(t.set!)}` : ""}（點一下轉向太陽）`;
+}
+
+function setLight(l: LightTime | null): void {
+  state = { ...state, light: l };
+  writeHash();
+  syncLightUi();
+  applyLight();
+  if (current && !current.msg.preview && status.dataset.done) {
+    if (l && lightSunUp()) {
+      status.dataset.shadow = "1";
+      status.dataset.busy = "1";
+      status.textContent = "計算山的陰影…";
+    } else {
+      delete status.dataset.shadow;
+      delete status.dataset.busy;
+      status.textContent = status.dataset.done;
+    }
+  }
+}
+
+lightBtn.addEventListener("click", () => setLight(state.light ? null : nowLight()));
+ltime.addEventListener("input", () => {
+  pano.poke();
+  setLight({ ...state.light!, minutes: Number(ltime.value) });
+});
+ldate.addEventListener("change", () => {
+  const m = ldate.value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (m) setLight({ ...state.light!, year: +m[1], month: +m[2], day: +m[3] });
+});
+$("#lnow").addEventListener("click", () => setLight(nowLight()));
+lsun.addEventListener("click", () => {
+  const s = lightSun();
+  if (s) pano.lookAt(s.az);
+});
 
 function updateWedge(v: PanoView): void {
   if (!current) return;
@@ -175,6 +303,11 @@ function focusPeak(i: number, fromMap: boolean): void {
   if (v && fromMap) pano.lookAt(v.az);
   map.highlightPeak(peaksData.lon[i], peaksData.lat[i]);
   if (!fromMap) map.flyTo(peaksData.lon[i], peaksData.lat[i]);
+}
+
+/** True azimuth of a visible peak's summit (the label's position, not the pointer's). */
+function peakAz(i: number): number | null {
+  return visible.find((p) => p.index === i)?.az ?? null;
 }
 
 function nearestPeakName(lon: number, lat: number): string | null {
@@ -226,6 +359,100 @@ $("#locate").addEventListener("click", () => {
     { enableHighAccuracy: true, timeout: 15000 },
   );
 });
+
+// small screens: the controls live in a drop-down panel
+const menuBtn = $<HTMLButtonElement>("#menu-btn");
+const controls = $<HTMLDivElement>("#controls");
+function setMenu(open: boolean): void {
+  controls.classList.toggle("open", open);
+  menuBtn.setAttribute("aria-expanded", String(open));
+}
+menuBtn.addEventListener("click", (e) => {
+  e.stopPropagation();
+  setMenu(!controls.classList.contains("open"));
+});
+document.addEventListener("pointerdown", (e) => {
+  if (controls.classList.contains("open") && !controls.contains(e.target as Node) && !menuBtn.contains(e.target as Node)) setMenu(false);
+});
+document.addEventListener("keydown", (e) => e.key === "Escape" && setMenu(false));
+for (const b of controls.querySelectorAll<HTMLButtonElement>("#locate, #about, #install")) b.addEventListener("click", () => setMenu(false));
+
+// splitter between panorama and map (remembered per device)
+const panoEl = $<HTMLElement>("#pano");
+const layout = $<HTMLElement>(".layout");
+const splitter = $<HTMLDivElement>("#splitter");
+const defaultSplit = () => (matchMedia("(orientation: landscape) and (max-height: 520px)").matches ? 0.72 : 0.48);
+function setSplit(f: number, save: boolean): void {
+  const v = Math.min(0.88, Math.max(0.2, f));
+  layout.style.setProperty("--pano-h", `${(v * 100).toFixed(1)}%`);
+  if (save) {
+    try {
+      localStorage.setItem("ms-split", String(v));
+    } catch {
+      /* storage unavailable */
+    }
+  }
+}
+let savedSplit: number | null = null;
+try {
+  const v = parseFloat(localStorage.getItem("ms-split") ?? "");
+  if (Number.isFinite(v)) savedSplit = v;
+} catch {
+  /* storage unavailable */
+}
+setSplit(savedSplit ?? defaultSplit(), false);
+splitter.addEventListener("pointerdown", (e) => {
+  splitter.setPointerCapture(e.pointerId);
+  splitter.classList.add("dragging");
+  const b = layout.getBoundingClientRect();
+  const move = (ev: PointerEvent) => setSplit((ev.clientY - b.top) / b.height, false);
+  const up = (ev: PointerEvent) => {
+    setSplit((ev.clientY - b.top) / b.height, true);
+    splitter.classList.remove("dragging");
+    splitter.removeEventListener("pointermove", move);
+    splitter.removeEventListener("pointerup", up);
+    splitter.removeEventListener("pointercancel", up);
+    map.map.invalidateSize();
+  };
+  splitter.addEventListener("pointermove", move);
+  splitter.addEventListener("pointerup", up);
+  splitter.addEventListener("pointercancel", up);
+});
+splitter.addEventListener("dblclick", () => {
+  const cur = panoEl.getBoundingClientRect().height / layout.getBoundingClientRect().height;
+  setSplit(cur > 0.7 ? defaultSplit() : 0.85, true);
+  map.map.invalidateSize();
+});
+splitter.addEventListener("keydown", (e) => {
+  const cur = panoEl.getBoundingClientRect().height / layout.getBoundingClientRect().height;
+  if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+    e.preventDefault();
+    setSplit(cur + (e.key === "ArrowDown" ? 0.05 : -0.05), true);
+    map.map.invalidateSize();
+  }
+});
+new ResizeObserver(() => map.map.invalidateSize()).observe($(".map-wrap"));
+
+// installable app
+const installBtn = $<HTMLButtonElement>("#install");
+let installEvent: (Event & { prompt(): Promise<void> }) | null = null;
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  installEvent = e as Event & { prompt(): Promise<void> };
+  installBtn.hidden = false;
+});
+installBtn.addEventListener("click", async () => {
+  if (!installEvent) return;
+  await installEvent.prompt();
+  installEvent = null;
+  installBtn.hidden = true;
+});
+window.addEventListener("appinstalled", () => (installBtn.hidden = true));
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`, { scope: import.meta.env.BASE_URL }).catch((e) => console.warn("service worker:", e));
+  });
+}
 
 const about = $<HTMLDialogElement>("#about-dlg");
 $("#about").addEventListener("click", () => about.showModal());
@@ -319,6 +546,8 @@ function fmtAngle(a: number): string {
 
 pano.setView({ az: state.az * DEG, fov: state.fov * DEG }, false);
 map.setObserver(state.lon, state.lat, false);
+syncLightUi();
+applyLight();
 fetch(`${import.meta.env.BASE_URL}data/peaks.json`)
   .then((r) => r.json() as Promise<PeaksData>)
   .then((d) => {
@@ -334,9 +563,14 @@ window.addEventListener("hashchange", () => {
   const s = parseHash(location.hash);
   if (!s) return;
   const moved = s.lat !== state.lat || s.lon !== state.lon || s.eye !== state.eye;
+  const lightChanged = JSON.stringify(s.light) !== JSON.stringify(state.light);
   state = s;
   eyeInput.value = String(s.eye);
   pano.setView({ az: s.az * DEG, fov: s.fov * DEG }, false);
+  if (lightChanged) {
+    syncLightUi();
+    applyLight();
+  }
   if (moved) {
     map.setObserver(s.lon, s.lat, true);
     compute();

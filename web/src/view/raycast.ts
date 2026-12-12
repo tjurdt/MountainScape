@@ -58,6 +58,11 @@ export interface CastResult {
   dist: Float32Array;
   /** elevation angle (rad) of each visible sample, increasing within a ray */
   angle: Float32Array;
+  /** terrain height (m) at each visible sample */
+  elev: Float32Array;
+  /** terrain gradient (dz/dx, dz/dy) in the TM grid frame at each visible sample */
+  gx: Float32Array;
+  gy: Float32Array;
   /** final (skyline) angle per ray (rad) */
   horizon: Float32Array;
   /** distance at which each ray stopped */
@@ -104,6 +109,14 @@ export function cast(terrain: Sampler, p: CastParams): CastResult {
   let cap = N * 256;
   let dist = new Float32Array(cap);
   let tanA = new Float32Array(cap);
+  let elev = new Float32Array(cap);
+  let gx = new Float32Array(cap);
+  let gy = new Float32Array(cap);
+  const grow = (a: Float32Array) => {
+    const b = new Float32Array(cap);
+    b.set(a);
+    return b;
+  };
   let n = 0;
   let samples = 0;
 
@@ -125,15 +138,21 @@ export function cast(terrain: Sampler, p: CastParams): CastResult {
         maxT = t;
         if (n === cap) {
           cap *= 2;
-          const nd = new Float32Array(cap);
-          nd.set(dist);
-          dist = nd;
-          const nt = new Float32Array(cap);
-          nt.set(tanA);
-          tanA = nt;
+          dist = grow(dist);
+          tanA = grow(tanA);
+          elev = grow(elev);
+          gx = grow(gx);
+          gy = grow(gy);
         }
+        // Surface gradient at the sampled level's own resolution (for shading / land cover).
+        const X = p.x + d * sx;
+        const Y = p.y + d * sy;
+        const g = p.cell0 * 2 ** lvl;
         dist[n] = d;
         tanA[n] = t;
+        elev[n] = h;
+        gx[n] = (terrain.sample(lvl, X + g, Y) - terrain.sample(lvl, X - g, Y)) / (2 * g);
+        gy[n] = (terrain.sample(lvl, X, Y + g) - terrain.sample(lvl, X, Y - g)) / (2 * g);
         n++;
       }
       // Nothing farther can rise above the current max: stop.
@@ -146,7 +165,21 @@ export function cast(terrain: Sampler, p: CastParams): CastResult {
   offsets[N] = n;
   const angle = new Float32Array(n);
   for (let i = 0; i < n; i++) angle[i] = Math.atan(tanA[i]);
-  return { rays: N, h0, ground, offsets, dist: dist.slice(0, n), angle, horizon, end, params: p, samples };
+  return {
+    rays: N,
+    h0,
+    ground,
+    offsets,
+    dist: dist.slice(0, n),
+    angle,
+    elev: elev.slice(0, n),
+    gx: gx.slice(0, n),
+    gy: gy.slice(0, n),
+    horizon,
+    end,
+    params: p,
+    samples,
+  };
 }
 
 /** Ray index nearest to a true azimuth (rad). */

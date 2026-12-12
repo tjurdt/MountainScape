@@ -160,6 +160,21 @@ export class TerrainStore {
     return t[(j - tr * T) * T + (i - tc * T)];
   }
 
+  /**
+   * Bilinear height on the finest loaded level >= `level` (tiles further from the observer than
+   * a cast needed are only loaded at coarse levels). Reads 0 when no level has the point.
+   */
+  sampleBest(level: number, x: number, y: number): number {
+    const T = this.m.tile;
+    for (let l = level; l < this.m.levels; l++) {
+      const cs = this.cell[l];
+      const tc = Math.floor(((x - this.m.x0) / cs - 0.5) / T);
+      const tr = Math.floor(((this.m.ytop - y) / cs - 0.5) / T);
+      if (this.tile(l, tc, tr)) return this.sample(l, x, y);
+    }
+    return 0;
+  }
+
   /** Bilinear height at TM2 (x, y) on `level`. Cell values sit at cell centres. */
   sample(level: number, x: number, y: number): number {
     const cs = this.cell[level];
