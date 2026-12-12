@@ -1,0 +1,51 @@
+import type { VisiblePeak } from "../view/raycast";
+
+export interface PeaksData {
+  n: number;
+  name: string[];
+  alt: string[];
+  ele: number[];
+  x: number[];
+  y: number[];
+  lon: number[];
+  lat: number[];
+  osm: number[];
+}
+
+/** The parts of a CastResult the UI needs (arrays are transferred). */
+export interface ResultMsg {
+  type: "result";
+  id: number;
+  preview: boolean;
+  x: number;
+  y: number;
+  lon: number;
+  lat: number;
+  convergence: number;
+  h0: number;
+  ground: number;
+  rays: number;
+  k: number;
+  alpha: number;
+  cell0: number;
+  offsets: Uint32Array;
+  dist: Float32Array;
+  angle: Float32Array;
+  horizon: Float32Array;
+  end: Float32Array;
+  peaks: VisiblePeak[];
+  ms: number;
+  samples: number;
+}
+
+export type ToWorker =
+  | { type: "init"; base: string }
+  | { type: "compute"; id: number; lon: number; lat: number; eye: number }
+  | { type: "tile"; id: number; z: number; x: number; y: number; size: number };
+
+export type FromWorker =
+  | { type: "ready"; attribution: string[] }
+  | { type: "progress"; id: number; stage: "tiles" | "cast"; done: number; total: number; preview: boolean }
+  | ResultMsg
+  | { type: "tile"; id: number; pixels: Uint8ClampedArray | null }
+  | { type: "error"; id: number; message: string };

@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>MountainScape 山景</title>
+    <meta name="description" content="在台灣任何一點，模擬地平線上的山稜與山名，並在地圖上看到你看見的是哪一面山。" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M1 27 11 10l5 8 4-6 11 15z' fill='%23356a7a'/%3E%3Cpath d='m11 10 2.6 4.2-2.6-1.2-2.4 1.4z' fill='%23fff'/%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <header class="bar">
+      <h1 class="brand">MountainScape <span>山景</span></h1>
+      <div class="search">
+        <input
+          id="q"
+          type="search"
+          placeholder="搜尋山名，或輸入座標 24.14, 121.27"
+          autocomplete="off"
+          role="combobox"
+          aria-label="搜尋山名或座標"
+          aria-controls="suggest"
+          aria-expanded="false"
+        />
+        <ul id="suggest" role="listbox" hidden></ul>
+      </div>
+      <label class="eye">視高 <input id="eye" type="number" min="0" max="5000" step="0.5" value="1.7" /> m</label>
+      <button id="locate" type="button">我的位置</button>
+      <div class="seg" role="group" aria-label="全景著色">
+        <button type="button" data-mode="natural" aria-pressed="true">自然</button>
+        <button type="button" data-mode="distance" aria-pressed="false">依距離</button>
+      </div>
+      <span id="status" class="status" role="status" aria-live="polite"></span>
+      <button id="about" type="button" class="link">關於與資料來源</button>
+    </header>
+    <main class="layout">
+      <section id="pano" class="pano" aria-label="全景">
+        <div id="tip" class="tip" hidden></div>
+        <p class="pano-hint">拖曳平移 · 滾輪或雙指縮放 · 點山名看位置</p>
+      </section>
+      <section class="map-wrap" aria-label="地圖">
+        <div id="map" class="map"></div>
+        <div id="legend" class="legend"></div>
+        <p class="map-hint">點地圖或拖曳藍點換觀察位置</p>
+      </section>
+    </main>
+    <dialog id="about-dlg" class="about">
+      <h2>MountainScape 山景</h2>
+      <p>
+        點地圖上任何一點，模擬從那裡看出去的山稜線（含地球曲率與大氣折射，k = 0.13），標出看得到的山名。
+        地圖上著色的區域是<strong>你看得到的地面</strong>：顏色代表距離，滑鼠移到全景上，地圖會標出那個像素對應的地點。
+      </p>
+      <h3>資料來源</h3>
+      <ul>
+        <li>地形：內政部 2025 年版全臺灣 20 公尺網格數值地形模型（政府資料開放授權條款第 1 版）</li>
+        <li>
+          補洞與外島地形：Copernicus GLO-30 DEM © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018
+          provided under COPERNICUS by the European Union and ESA
+        </li>
+        <li>
+          山名：© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors（ODbL）、內政部臺灣地區地名資料、109
+          年經建版地形圖
+        </li>
+        <li>底圖：內政部國土測繪中心、OpenTopoMap、OpenStreetMap</li>
+      </ul>
+      <h3>限制</h3>
+      <ul>
+        <li>不含中國大陸地形，從金門、馬祖看對岸的山稜不會出現。</li>
+        <li>不含建築物與樹木；遠方地形解析度較粗（最粗 640 公尺）。</li>
+        <li>加里山一帶與部分離島使用 30 公尺的 Copernicus 資料，尖峰會略低。</li>
+      </ul>
+      <p><a href="https://github.com/tjurdt/MountainScape">原始碼與資料處理說明</a></p>
+      <form method="dialog"><button id="about-close" type="submit">關閉</button></form>
+    </dialog>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

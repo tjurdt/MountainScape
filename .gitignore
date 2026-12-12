@@ -8,3 +8,10 @@ __pycache__/
 data/raw/
 data/work/
 *.part
+
+# Web app: dependencies and build output; terrain tiles (~114 MB) are published as a
+# GitHub Release asset (terrain-v1) and pulled in by the Pages workflow.
+web/node_modules/
+web/dist/
+web/public/terrain/
+/terrain.tar

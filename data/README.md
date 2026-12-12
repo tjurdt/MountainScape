@@ -29,6 +29,8 @@ python -m venv .venv && .venv/Scripts/python -m pip install -r requirements.txt
 .venv/Scripts/python scripts/extract_jjb.py   # 經建版 → work/jjb/jjb_points.geojson
 .venv/Scripts/python scripts/build_dem.py     # DEM 標準化 + 補洞（約 45 秒，峰值記憶體約 2 GB）
 .venv/Scripts/python scripts/build_peaks.py   # 合併山名 → processed/peaks.*
+.venv/Scripts/python scripts/build_tiles.py   # DEM → web/public/terrain/ 地形圖塊金字塔（約 10 分鐘，114 MB）
+.venv/Scripts/python scripts/build_web_data.py  # peaks → web/public/data/peaks.json
 ```
 
 `jjb-109/` 跟 `gpx/` 是本機檔案，無法下載，要手動放進去（清單見 `fetch_data.py` 的 `LOCAL`）。少了它們時：沒有 `jjb-109/`，`extract_jjb.py` 會失敗，山峰會少掉經建版來源；`gpx/` 只用於驗證，不影響產出。
@@ -108,5 +110,4 @@ nodata 一律是 `-32767`，高程單位公尺。各檔統計和補洞紀錄在 
 **驗證（GPX 南湖群峰）**：15 個山名航點中，11 個在 55 m 內對到同名山峰（大多 25 m 內）。其餘是名稱差異，例如巴巴山被當成南湖大山南峰的別名；或是任何資料庫都沒收錄的點，例如五岩峰、松楓嶺。
 
 ## 還沒做
-- 把 DEM 轉成網頁可以用的格式（地形圖塊或降採樣金字塔）。
 - 計算山峰的顯著度（prominence），用來決定稜線上要優先標哪些山名。

@@ -2,14 +2,20 @@
 
 在台灣任何一點，模擬地平線上的山稜輪廓、標出山頭名稱，並把看到的那一面對應回地圖上的位置。
 
-目前進度：**資料層**（DEM + 全台山峰名稱與峰頂座標）。網站本體還沒開始。
+**網站：<https://tjurdt.github.io/MountainScape/>**
+
+- 點地圖（或拖曳藍點、搜尋山名、輸入座標）換觀察位置。
+- 上方全景：拖曳平移、滾輪或雙指縮放；點山名會在地圖上標出那座山。
+- 下方地圖：依距離著色的區域就是從觀察點看得到的地面；滑過全景時，地圖會畫出對應的視線。
+- 網址列會記住位置與視角（`#緯度,經度,視高m,方位度,視角度`，例如 `#23.46991,120.95732,1.7,20,120`），可以直接分享。
 
 ```
-scripts/   資料管線（Python）：下載 → 經建版抽取 → DEM 標準化/補洞 → 山峰合併
+scripts/   資料管線（Python）：下載 → 經建版抽取 → DEM 標準化/補洞 → 山峰合併 → 網頁圖塊
 data/      資料與說明，見 data/README.md
+web/       網站（Vite + TypeScript + Leaflet），計算全在瀏覽器的 Web Worker 裡跑
 ```
 
-## 快速開始
+## 資料管線
 
 ```sh
 python -m venv .venv
@@ -18,6 +24,41 @@ python -m venv .venv
 .venv/Scripts/python scripts/extract_jjb.py
 .venv/Scripts/python scripts/build_dem.py
 .venv/Scripts/python scripts/build_peaks.py
+.venv/Scripts/python scripts/build_tiles.py      # → web/public/terrain/（不進 git）
+.venv/Scripts/python scripts/build_web_data.py   # → web/public/data/peaks.json
 ```
 
 資料來源、授權（OSM 衍生資料為 ODbL）與已知問題詳見 [data/README.md](data/README.md)。
+
+## 網站開發
+
+```sh
+cd web
+npm install
+npm run dev      # http://localhost:5173/
+npm test         # 有 public/terrain/ 時會多跑真實地形的檢查
+npm run build
+```
+
+`web/public/terrain/` 約 114 MB，不放進 git。它發布在 GitHub Release
+[`terrain-v1`](https://github.com/tjurdt/MountainScape/releases/tag/terrain-v1)，
+推到 `main` 時 [Pages workflow](.github/workflows/deploy.yml) 會下載它、跑測試、建置並部署。
+
+重建地形圖塊後要重新上傳（tar 不帶本機使用者名稱）：
+
+```sh
+cd web/public/terrain
+tar --owner=0 --group=0 --numeric-owner --sort=name -cf ../../../terrain.tar .
+cd ../../..
+gh release upload terrain-v1 terrain.tar --clobber
+```
+
+格式若有不相容的變動，改發 `terrain-v2`，並更新 workflow 裡的 `TERRAIN_RELEASE`。
+
+## 計算方式（簡述）
+
+- 地形：內政部 20 m DEM（缺漏處以 Copernicus GLO-30 補），切成 EPSG:3826 的 6 層圖塊金字塔（20–640 m）。
+- 視線：從觀察點沿 3600 個方位（每 0.1°）射線取樣，步距隨距離加大（約距離的 0.25%），
+  並依步距選用對應精度的圖塊；地球曲率與大氣折射（k = 0.13）都有算進去。最遠 300 km。
+- 每條射線上仰角創新高的取樣點就是看得到的地面，它們同時用來畫全景與地圖上的可見區域。
+- 山名：山頂在射線上且沒有被擋住才標，稜線上的山優先，再依海拔排序並避開重疊。

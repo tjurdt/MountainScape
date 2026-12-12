@@ -1,0 +1,23 @@
+{
+  "name": "mountainscape-web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "leaflet": "1.9.4"
+  },
+  "devDependencies": {
+    "@types/leaflet": "1.9.16",
+    "@types/node": "22.10.5",
+    "typescript": "5.7.3",
+    "vite": "6.0.7",
+    "vitest": "3.0.2"
+  }
+}
