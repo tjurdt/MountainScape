@@ -10,6 +10,10 @@ export interface PeaksData {
   lon: number[];
   lat: number[];
   osm: number[];
+  /** rank on the 台灣百岳 list, 0 when not on it */
+  bai?: number[];
+  /** rank on the 台灣小百岳 list, 0 when not on it */
+  xiao?: number[];
 }
 
 /** The parts of a CastResult the UI needs (arrays are transferred). */

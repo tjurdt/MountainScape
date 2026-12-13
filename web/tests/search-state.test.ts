@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseCoord, searchPeaks } from "../src/ui/search";
-import { DEFAULT_STATE, formatHash, parseHash } from "../src/ui/state";
+import { DEFAULT_STATE, formatHash, parseClock, parseHash } from "../src/ui/state";
 import type { PeaksData } from "../src/worker/protocol";
 
 const D: PeaksData = {
@@ -49,5 +49,21 @@ describe("URL state", () => {
   });
   it("fills defaults", () => {
     expect(parseHash("#24,121")).toMatchObject({ eye: 1.7, az: DEFAULT_STATE.az, fov: DEFAULT_STATE.fov });
+  });
+});
+
+describe("typed time", () => {
+  it("reads the usual ways of typing a 24-hour time", () => {
+    expect(parseClock("18:30")).toBe(18 * 60 + 30);
+    expect(parseClock("18：30")).toBe(18 * 60 + 30);
+    expect(parseClock("18.30")).toBe(18 * 60 + 30);
+    expect(parseClock("1830")).toBe(18 * 60 + 30);
+    expect(parseClock("630")).toBe(6 * 60 + 30);
+    expect(parseClock(" 6 ")).toBe(360);
+    expect(parseClock("0:05")).toBe(5);
+    expect(parseClock("24:00")).toBe(1439);
+  });
+  it("rejects what is not a time", () => {
+    for (const s of ["", "25:00", "12:60", "abc", "12:345", "24:30"]) expect(parseClock(s)).toBeNull();
   });
 });

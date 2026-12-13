@@ -10,6 +10,11 @@ export interface LabelCandidate {
   y: number;
   onSkyline: boolean;
   dist: number;
+  /**
+   * Label rank class, lower first: 0 the peak that looks highest from here, 1 百岳, 2 小百岳,
+   * 3 (default) any other. Classes below 3 also get a badge above the name.
+   */
+  tier?: number;
 }
 
 export interface PlacedLabel extends LabelCandidate {
@@ -31,8 +36,11 @@ export interface LabelLayout {
 
 export const DEFAULT_LAYOUT: LabelLayout = { spacing: 17, charH: 14, gap: 12, minTop: 4 };
 
-/** Higher first: peaks on the skyline, then by elevation, nearer breaks ties. */
+/** Higher first: by tier (see LabelCandidate), then peaks on the skyline, then by elevation, nearer breaks ties. */
 export function priority(a: LabelCandidate, b: LabelCandidate): number {
+  const ta = a.tier ?? 3;
+  const tb = b.tier ?? 3;
+  if (ta !== tb) return ta - tb;
   if (a.onSkyline !== b.onSkyline) return a.onSkyline ? -1 : 1;
   if (a.ele !== b.ele) return b.ele - a.ele;
   return a.dist - b.dist;
@@ -54,7 +62,7 @@ export function placeLabels(
   for (const c of sorted) {
     if (seen.has(c.name)) continue; // the same name twice in one view: keep the best one
     if (placed.some((p) => Math.abs(p.x - c.x) < layout.spacing)) continue;
-    const h = [...c.name].length * layout.charH;
+    const h = ([...c.name].length + ((c.tier ?? 3) < 3 ? 1 : 0)) * layout.charH; // + badge
     let bottom = Math.min(c.y - layout.gap, terrainTop(c.x - half, c.x + half) - 4);
     if (bottom - h < layout.minTop) bottom = layout.minTop + h;
     if (bottom > c.y - 4) continue; // no room above the summit at all

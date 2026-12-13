@@ -146,7 +146,8 @@ export class MapView {
   setPeaks(placed: PlacedLabel[], lon: number[], lat: number[], ele: number[]): void {
     this.peaksLayer.clearLayers();
     for (const l of placed) {
-      const m = L.circleMarker([lat[l.index], lon[l.index]], { radius: 4, className: "peak-dot" });
+      const tier = l.tier ?? 3;
+      const m = L.circleMarker([lat[l.index], lon[l.index]], { radius: tier < 3 ? 5 : 4, className: `peak-dot tier-${tier}` });
       m.bindTooltip(`${l.name} ${ele[l.index]} m`, { direction: "top", offset: [0, -4] });
       m.on("click", (e) => {
         L.DomEvent.stopPropagation(e);

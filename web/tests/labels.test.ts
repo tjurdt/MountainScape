@@ -31,6 +31,27 @@ describe("label placement", () => {
     expect(out.map((l) => l.index)).toEqual([2]);
   });
 
+  it("the highest-looking peak, then 百岳, then 小百岳 win over other peaks", () => {
+    const out = placeLabels(
+      [
+        c({ index: 1, name: "稜線山", ele: 3500, x: 100, onSkyline: true }),
+        c({ index: 2, name: "小百岳", ele: 900, x: 104, tier: 2 }),
+      ],
+      flatTop,
+    );
+    expect(out.map((l) => l.index)).toEqual([2]);
+    const out2 = placeLabels(
+      [c({ index: 2, name: "小山", ele: 900, x: 100, tier: 2 }), c({ index: 3, name: "百岳", ele: 3100, x: 104, tier: 1 }), c({ index: 4, name: "最高", ele: 2000, x: 108, tier: 0 })],
+      flatTop,
+    );
+    expect(out2.map((l) => l.index)).toEqual([4]);
+  });
+
+  it("listed peaks get room for a badge above the name", () => {
+    const [l] = placeLabels([c({ name: "玉山", y: 200, tier: 1 })], () => 150);
+    expect(l.top).toBe(l.bottom - 3 * 14);
+  });
+
   it("labels sit above the local terrain and their summit", () => {
     const [l] = placeLabels([c({ name: "玉山", y: 200 })], () => 150);
     expect(l.bottom).toBeLessThanOrEqual(146);

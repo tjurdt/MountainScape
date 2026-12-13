@@ -2,8 +2,9 @@ import "./styles.css";
 import { MapView } from "./ui/map";
 import { Panorama, PanoView } from "./ui/panorama";
 import { pointAt, toCastResult } from "./ui/result";
+import { Cruise, CRUISE_SPEEDS, CruiseSpeed, CruiseState, videoFormat } from "./ui/cruise";
 import { searchPeaks, SearchHit } from "./ui/search";
-import { AppState, DEFAULT_STATE, formatHash, LightTime, parseHash } from "./ui/state";
+import { AppState, DEFAULT_STATE, formatHash, LightTime, parseClock, parseHash } from "./ui/state";
 import { DIST_STOPS } from "./view/palette";
 import { sunPosition, sunTimes, taiwanTime, toTaiwanParts } from "./view/sun";
 import type { CastResult, VisiblePeak } from "./view/raycast";
@@ -46,6 +47,7 @@ worker.onmessage = (ev: MessageEvent<FromWorker>) => {
   switch (m.type) {
     case "progress":
       if (m.id !== reqId) return;
+      if (m.stage === "tiles" && m.total > 0) setLoadbar(m.done / m.total);
       status.textContent =
         m.stage === "tiles"
           ? `${m.preview ? "載入地形" : "載入細部地形"} ${m.done}/${m.total}`
@@ -79,6 +81,7 @@ worker.onmessage = (ev: MessageEvent<FromWorker>) => {
         delete status.dataset.shadow;
         delete status.dataset.busy;
         status.textContent = status.dataset.done ?? "";
+        settled();
       }
       pumpShadows();
       break;
@@ -103,7 +106,7 @@ const pano = new Panorama($("#pano"), {
     if (info.peak && peaksData) {
       const i = info.peak.index;
       const paz = ((((peakAz(i) ?? info.az) / DEG) % 360) + 360) % 360;
-      tip.innerHTML = `<b>${escapeHtml(info.peak.name)}</b> ${peaksData.ele[i].toLocaleString()} m<br>${fmtKm(info.peak.dist)} · 方位 ${paz.toFixed(1)}° · 仰角 ${fmtAngle(info.peak.elev)}`;
+      tip.innerHTML = `<b>${escapeHtml(info.peak.name)}</b> ${peaksData.ele[i].toLocaleString()} m${peakTags(i)}<br>${fmtKm(info.peak.dist)} · 方位 ${paz.toFixed(1)}° · 仰角 ${fmtAngle(info.peak.elev)}`;
       map.highlightPeak(peaksData.lon[i], peaksData.lat[i]);
       map.showHover(obs, [peaksData.lon[i], peaksData.lat[i]]);
     } else if (info.ground) {
@@ -127,9 +130,22 @@ const pano = new Panorama($("#pano"), {
   },
   onPeakClick: (i) => focusPeak(i, false),
   onLabels: (placed) => {
-    if (peaksData) map.setPeaks(placed, peaksData.lon, peaksData.lat, peaksData.ele);
+    // while cruising the labels change every frame; the map catches up when it stops
+    if (peaksData && !pano.cruising) map.setPeaks(placed, peaksData.lon, peaksData.lat, peaksData.ele);
+  },
+  onCruiseEnd: (reason) => {
+    const was = cruise.state;
+    cruise.interrupted();
+    state = { ...state, az: pano.view.az / DEG };
+    writeHash();
+    // a resize (e.g. entering full screen) only needs the strip again
+    if (reason === "resize" && was.kind !== "off" && !was.record) {
+      clearTimeout(cruiseRestart);
+      cruiseRestart = window.setTimeout(() => startCruise(false), 400);
+    }
   },
 });
+let cruiseRestart = 0;
 
 const map = new MapView($("#map"), {
   onPick: (lon, lat) => setObserver(lon, lat, false),
@@ -161,6 +177,7 @@ function writeHash(): void {
 
 function compute(): void {
   reqId++;
+  setLoadbar(0);
   delete status.dataset.shadow;
   status.textContent = "載入地形…";
   status.dataset.busy = "1";
@@ -189,16 +206,45 @@ function onResult(m: ResultMsg): void {
     status.textContent = "載入細部地形…";
     return;
   }
+  setLoadbar(null);
   delete status.dataset.busy;
   scheduleFine();
   const nearest = nearestPeakName(m.lon, m.lat);
-  const done = `${nearest ? `${nearest}附近 · ` : ""}地面 ${Math.round(m.ground).toLocaleString()} m · 看得到 ${visible.length} 座山 · ${(m.ms / 1000).toFixed(1)} 秒`;
+  const top = peaksData && pano.highest >= 0 ? ` · 看起來最高：${peaksData.name[pano.highest]}` : "";
+  const done = `${nearest ? `${nearest}附近 · ` : ""}地面 ${Math.round(m.ground).toLocaleString()} m · 看得到 ${visible.length} 座山${top} · ${(m.ms / 1000).toFixed(1)} 秒`;
   status.dataset.done = done;
   if (state.light && lightSunUp()) {
     status.dataset.shadow = "1";
     status.dataset.busy = "1";
     status.textContent = "計算山的陰影…";
-  } else status.textContent = done;
+  } else {
+    status.textContent = done;
+    settled();
+  }
+}
+
+/** The view is final (detail and shadows done): a cruise asked for meanwhile can start. */
+function settled(): void {
+  if (pendingCruise === null) return;
+  const rec = pendingCruise;
+  pendingCruise = null;
+  startCruise(rec);
+}
+
+const loadbar = $<HTMLDivElement>("#loadbar");
+function setLoadbar(f: number | null): void {
+  loadbar.hidden = f === null;
+  if (f !== null) (loadbar.firstElementChild as HTMLElement).style.width = `${(f * 100).toFixed(1)}%`;
+}
+
+/** Tooltip suffix for list peaks and the highest-looking one. */
+function peakTags(i: number): string {
+  if (!peaksData) return "";
+  const t: string[] = [];
+  if (i === pano.highest) t.push("★ 從這裡看起來最高");
+  if (peaksData.bai?.[i]) t.push(`百岳 #${peaksData.bai[i]}`);
+  if (peaksData.xiao?.[i]) t.push(`小百岳 #${peaksData.xiao[i]}`);
+  return t.length ? ` · ${t.join(" · ")}` : "";
 }
 
 // ---- zoom detail ----------------------------------------------------------------------------
@@ -233,10 +279,14 @@ const lightBtn = $<HTMLButtonElement>("#light");
 const lightbar = $<HTMLDivElement>("#lightbar");
 const ldate = $<HTMLInputElement>("#ldate");
 const ltime = $<HTMLInputElement>("#ltime");
-const ltimeOut = $<HTMLOutputElement>("#ltime-out");
+const lrise = $<HTMLButtonElement>("#lrise");
+const lset = $<HTMLButtonElement>("#lset");
 const lsun = $<HTMLButtonElement>("#lsun");
 
-const hhmm = (min: number) => `${String(Math.floor(min / 60) % 24).padStart(2, "0")}:${String(Math.round(min) % 60).padStart(2, "0")}`;
+const hhmm = (min: number) => {
+  const m = Math.round(min);
+  return `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+};
 const nowLight = (): LightTime => {
   const t = toTaiwanParts(new Date());
   return { ...t, minutes: Math.round(t.minutes / 5) * 5 };
@@ -288,27 +338,27 @@ function pumpShadows(): void {
   }
 }
 
+let sunRiseSet: { rise: number | null; set: number | null } = { rise: null, set: null };
+
 function syncLightUi(): void {
   const l = state.light;
   lightBtn.setAttribute("aria-pressed", String(!!l));
-  lightbar.hidden = !l;
+  lightbar.hidden = !l || cruise.active;
   if (!l) return;
   const p2 = (v: number) => String(v).padStart(2, "0");
   ldate.value = `${l.year}-${p2(l.month)}-${p2(l.day)}`;
-  ltime.value = String(l.minutes);
-  ltimeOut.value = hhmm(l.minutes);
+  if (document.activeElement !== ltime) ltime.value = hhmm(l.minutes);
+  ltime.removeAttribute("aria-invalid");
   const s = lightSun()!;
-  const t = sunTimes(l.year, l.month, l.day, state.lat, state.lon);
-  const both = t.rise !== null && t.set !== null;
-  if (matchMedia("(max-width: 760px)").matches) {
-    // narrow: one short line
-    const rs = both ? `${hhmm(t.rise!)}–${hhmm(t.set!)}` : "";
-    lsun.textContent = s.el > -0.01 ? `☀${Math.round(s.el / DEG)}° ${rs}` : `☾ ${rs}`;
-  } else {
-    const rs = both ? `日出 ${hhmm(t.rise!)} · 日落 ${hhmm(t.set!)}` : "";
-    lsun.textContent = s.el > -0.01 ? `☀ ${Math.round(s.az / DEG)}° 仰角 ${Math.round(s.el / DEG)}° · ${rs}` : `太陽在地平線下 · ${rs}`;
-  }
-  lsun.title = `太陽方位 ${Math.round(s.az / DEG)}°、仰角 ${(s.el / DEG).toFixed(1)}°${both ? `；日出 ${hhmm(t.rise!)}、日落 ${hhmm(t.set!)}` : ""}（點一下轉向太陽）`;
+  sunRiseSet = sunTimes(l.year, l.month, l.day, state.lat, state.lon);
+  const { rise, set } = sunRiseSet;
+  lrise.hidden = rise === null;
+  lset.hidden = set === null;
+  lrise.textContent = rise === null ? "" : `日出 ${hhmm(rise)}`;
+  lset.textContent = set === null ? "" : `日落 ${hhmm(set)}`;
+  const deg = (a: number) => Math.round(a / DEG);
+  lsun.textContent = s.el > -0.01 ? `☀ ${deg(s.az)}° · 仰角 ${deg(s.el)}°` : "☾ 太陽在地平線下";
+  lsun.title = `太陽方位 ${deg(s.az)}°、仰角 ${(s.el / DEG).toFixed(1)}°（點一下轉向太陽）`;
 }
 
 function setLight(l: LightTime | null): void {
@@ -329,11 +379,55 @@ function setLight(l: LightTime | null): void {
   }
 }
 
-lightBtn.addEventListener("click", () => setLight(state.light ? null : nowLight()));
-ltime.addEventListener("input", () => {
+/** Set the light time (minutes since midnight, wrapped into the day). */
+function setMinutes(min: number): void {
+  if (!state.light) return;
   pano.poke();
-  setLight({ ...state.light!, minutes: Number(ltime.value) });
+  setLight({ ...state.light, minutes: ((Math.round(min) % 1440) + 1440) % 1440 });
+}
+
+lightBtn.addEventListener("click", () => setLight(state.light ? null : nowLight()));
+// typed time: applied on Enter / leaving the field, or as soon as it reads as a full hh:mm
+ltime.addEventListener("input", () => {
+  const v = parseClock(ltime.value);
+  ltime.setAttribute("aria-invalid", String(v === null && ltime.value.trim() !== ""));
+  if (v !== null && /^\d{1,2}[:：.]\d{2}$/.test(ltime.value.trim())) setMinutes(v);
 });
+ltime.addEventListener("change", () => {
+  const v = parseClock(ltime.value);
+  if (v !== null) setMinutes(v);
+  ltime.value = hhmm(state.light?.minutes ?? 0);
+  ltime.removeAttribute("aria-invalid");
+});
+ltime.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    ltime.dispatchEvent(new Event("change"));
+    ltime.select();
+  } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+    e.preventDefault();
+    const step = (e.shiftKey ? 60 : 5) * (e.key === "ArrowUp" ? 1 : -1);
+    setMinutes((state.light?.minutes ?? 0) + step);
+    ltime.value = hhmm(state.light?.minutes ?? 0);
+  }
+});
+ltime.addEventListener("focus", () => ltime.select());
+// ‹ › step a quarter hour; holding them keeps stepping
+for (const [id, dir] of [["#tminus", -1], ["#tplus", 1]] as const) {
+  const b = $<HTMLButtonElement>(id);
+  let timer = 0;
+  const step = () => setMinutes((state.light?.minutes ?? 0) + dir * 15);
+  const stop = () => clearTimeout(timer);
+  b.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    step();
+    const again = (delay: number) => (timer = window.setTimeout(() => (step(), again(220)), delay));
+    again(450);
+  });
+  for (const ev of ["pointerup", "pointerleave", "pointercancel"]) b.addEventListener(ev, stop);
+  b.addEventListener("keydown", (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), step()));
+}
+lrise.addEventListener("click", () => sunRiseSet.rise !== null && setMinutes(Math.round(sunRiseSet.rise)));
+lset.addEventListener("click", () => sunRiseSet.set !== null && setMinutes(Math.round(sunRiseSet.set)));
 ldate.addEventListener("change", () => {
   const m = ldate.value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (m) setLight({ ...state.light!, year: +m[1], month: +m[2], day: +m[3] });
@@ -391,13 +485,6 @@ eyeInput.addEventListener("change", () => {
   compute();
 });
 
-for (const b of document.querySelectorAll<HTMLButtonElement>("[data-mode]")) {
-  b.addEventListener("click", () => {
-    pano.setMode(b.dataset.mode as "natural" | "distance");
-    for (const o of document.querySelectorAll<HTMLButtonElement>("[data-mode]")) o.setAttribute("aria-pressed", String(o === b));
-  });
-}
-
 $("#locate").addEventListener("click", () => {
   if (!navigator.geolocation) {
     status.textContent = "這個瀏覽器不支援定位";
@@ -429,7 +516,225 @@ document.addEventListener("pointerdown", (e) => {
   if (controls.classList.contains("open") && !controls.contains(e.target as Node) && !menuBtn.contains(e.target as Node)) setMenu(false);
 });
 document.addEventListener("keydown", (e) => e.key === "Escape" && setMenu(false));
-for (const b of controls.querySelectorAll<HTMLButtonElement>("#locate, #about, #install")) b.addEventListener("click", () => setMenu(false));
+for (const b of controls.querySelectorAll<HTMLButtonElement>("#about, #install")) b.addEventListener("click", () => setMenu(false));
+
+// ---- panorama tools -------------------------------------------------------------------------
+
+const modeBtn = $<HTMLButtonElement>("#mode");
+modeBtn.addEventListener("click", () => {
+  const distance = modeBtn.getAttribute("aria-pressed") !== "true";
+  modeBtn.setAttribute("aria-pressed", String(distance));
+  pano.setMode(distance ? "distance" : "natural");
+});
+
+// full screen: the panorama alone. iPhone Safari has no element full screen, so there (and
+// wherever the request fails) the panorama fills the page instead.
+const panoHost = $<HTMLElement>("#pano");
+const fsBtn = $<HTMLButtonElement>("#fullscreen");
+type FsDoc = Document & { webkitFullscreenElement?: Element | null; webkitExitFullscreen?: () => void };
+type FsEl = HTMLElement & { webkitRequestFullscreen?: () => void };
+const fsDoc = document as FsDoc;
+const fsElement = () => fsDoc.fullscreenElement ?? fsDoc.webkitFullscreenElement ?? null;
+function isFull(): boolean {
+  return fsElement() === panoHost || document.body.classList.contains("pano-max");
+}
+function syncFull(): void {
+  const on = isFull();
+  fsBtn.setAttribute("aria-pressed", String(on));
+  fsBtn.title = on ? "離開全螢幕 (F)" : "全螢幕 (F)";
+  fsBtn.setAttribute("aria-label", on ? "離開全螢幕" : "全螢幕");
+}
+async function setFull(on: boolean): Promise<void> {
+  const el = panoHost as FsEl;
+  if (on) {
+    try {
+      if (el.requestFullscreen) await el.requestFullscreen({ navigationUI: "hide" });
+      else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+      else throw new Error("no element full screen");
+    } catch {
+      document.body.classList.add("pano-max");
+    }
+  } else {
+    document.body.classList.remove("pano-max");
+    if (fsElement()) {
+      if (fsDoc.exitFullscreen) await fsDoc.exitFullscreen().catch(() => {});
+      else fsDoc.webkitExitFullscreen?.();
+    }
+  }
+  syncFull();
+  pano.element.focus({ preventScroll: true });
+}
+fsBtn.addEventListener("click", () => setFull(!isFull()));
+document.addEventListener("fullscreenchange", syncFull);
+document.addEventListener("webkitfullscreenchange", syncFull);
+
+// cruise: turn a full circle on its own; record: one turn saved as a video
+const cruiseBtn = $<HTMLButtonElement>("#cruise");
+const recordBtn = $<HTMLButtonElement>("#record");
+const cruisebar = $<HTMLDivElement>("#cruisebar");
+const cruiseMsg = $<HTMLSpanElement>("#cruise-msg");
+const cruiseProg = $<HTMLProgressElement>("#cruise-prog");
+const toast = $<HTMLDivElement>("#toast");
+let pendingCruise: boolean | null = null; // asked for while the terrain was still loading
+let wedgeAt = 0;
+if (!videoFormat()) {
+  recordBtn.disabled = true;
+  recordBtn.title = "這個瀏覽器不支援錄影";
+}
+
+const cruise = new Cruise(pano, {
+  onState: (s) => syncCruiseUi(s),
+  onFrame: () => {
+    // the map's view wedge follows, a few times a second
+    const t = performance.now();
+    if (t - wedgeAt > 120) {
+      wedgeAt = t;
+      updateWedge(pano.view);
+    }
+  },
+  onVideo: (blob, ext) => saveVideo(blob, ext),
+});
+
+let savedSpeed: CruiseSpeed = "normal";
+try {
+  const v = localStorage.getItem("ms-cruise-speed");
+  if (v && v in CRUISE_SPEEDS) savedSpeed = v as CruiseSpeed;
+} catch {
+  /* storage unavailable */
+}
+function setSpeed(sp: CruiseSpeed): void {
+  cruise.period = CRUISE_SPEEDS[sp];
+  for (const b of cruisebar.querySelectorAll<HTMLButtonElement>("[data-speed]")) b.setAttribute("aria-pressed", String(b.dataset.speed === sp));
+  try {
+    localStorage.setItem("ms-cruise-speed", sp);
+  } catch {
+    /* storage unavailable */
+  }
+}
+setSpeed(savedSpeed);
+for (const b of cruisebar.querySelectorAll<HTMLButtonElement>("[data-speed]")) b.addEventListener("click", () => setSpeed(b.dataset.speed as CruiseSpeed));
+$("#cruise-dir").addEventListener("click", () => (cruise.dir = -cruise.dir));
+$("#cruise-stop").addEventListener("click", () => stopCruise());
+
+function syncCruiseUi(s: CruiseState): void {
+  const waiting = pendingCruise !== null;
+  const on = s.kind !== "off" || waiting;
+  const record = s.kind !== "off" ? s.record : pendingCruise === true;
+  cruisebar.hidden = !on;
+  lightbar.hidden = !state.light || on;
+  cruiseBtn.setAttribute("aria-pressed", String(on && !record));
+  recordBtn.setAttribute("aria-pressed", String(on && record));
+  cruisebar.toggleAttribute("data-record", record && s.kind === "running");
+  if (waiting && s.kind === "off") {
+    cruiseMsg.textContent = "等地形算完…";
+    cruiseProg.removeAttribute("value");
+    cruiseProg.hidden = false;
+  } else if (s.kind === "preparing") {
+    cruiseMsg.textContent = `準備${record ? "錄影" : "巡航"} ${Math.round(s.progress * 100)}%`;
+    cruiseProg.value = s.progress;
+    cruiseProg.hidden = false;
+  } else if (s.kind === "running") {
+    cruiseMsg.textContent = record ? `錄影中 ${Math.round(s.progress * 100)}%` : "巡航中";
+    cruiseProg.value = s.progress;
+    cruiseProg.hidden = !record;
+  }
+}
+
+function startCruise(record: boolean): void {
+  if (!current) return;
+  hideHint();
+  if (current.msg.preview || status.dataset.busy) {
+    // wait for the detailed terrain and shadows, or the strip would be stale within seconds
+    pendingCruise = record;
+    syncCruiseUi(cruise.state);
+    return;
+  }
+  pendingCruise = null;
+  cruise.start(record).catch((e: Error) => {
+    showToast(e.message);
+    syncCruiseUi(cruise.state);
+  });
+}
+function stopCruise(): void {
+  pendingCruise = null;
+  clearTimeout(cruiseRestart);
+  if (cruise.active) cruise.stop();
+  else syncCruiseUi(cruise.state);
+}
+cruiseBtn.addEventListener("click", () => (cruise.active || pendingCruise !== null ? stopCruise() : startCruise(false)));
+recordBtn.addEventListener("click", () => (cruise.active || pendingCruise !== null ? stopCruise() : startCruise(true)));
+
+let toastTimer = 0;
+function showToast(text: string, actions: HTMLElement[] = [], ms = 6000): void {
+  toast.replaceChildren(document.createTextNode(text), ...actions);
+  toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => (toast.hidden = true), ms);
+}
+
+let lastVideoUrl = "";
+function saveVideo(blob: Blob, ext: string): void {
+  const p2 = (v: number) => String(v).padStart(2, "0");
+  const d = new Date();
+  const place = nearestPeakName(state.lon, state.lat) ?? `${state.lat.toFixed(3)},${state.lon.toFixed(3)}`;
+  const name = `山景-${place}-${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}.${ext}`;
+  if (lastVideoUrl) URL.revokeObjectURL(lastVideoUrl);
+  lastVideoUrl = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = lastVideoUrl;
+  a.download = name;
+  a.textContent = "再存一次";
+  const actions: HTMLElement[] = [a];
+  const file = new File([blob], name, { type: blob.type });
+  if (navigator.canShare?.({ files: [file] })) {
+    const share = document.createElement("button");
+    share.type = "button";
+    share.textContent = "分享";
+    share.addEventListener("click", () => navigator.share({ files: [file], title: "山景" }).catch(() => {}));
+    actions.push(share);
+  }
+  a.click();
+  showToast(`影片已存檔（${(blob.size / 1e6).toFixed(1)} MB）`, actions, 12000);
+}
+
+// first-visit hint, until the panorama has been used once
+const hint = $<HTMLParagraphElement>("#pano-hint");
+function hideHint(): void {
+  if (hint.hidden) return;
+  hint.hidden = true;
+  try {
+    localStorage.setItem("ms-hinted", "1");
+  } catch {
+    /* storage unavailable */
+  }
+}
+try {
+  if (localStorage.getItem("ms-hinted")) hint.hidden = true;
+} catch {
+  /* storage unavailable */
+}
+pano.element.addEventListener("pointerdown", hideHint, { once: true });
+pano.element.addEventListener("wheel", hideHint, { once: true, passive: true });
+
+// keyboard shortcuts (not while typing)
+document.addEventListener("keydown", (e) => {
+  const t = e.target as HTMLElement;
+  if (e.ctrlKey || e.metaKey || e.altKey || t.closest("input, textarea, select, [contenteditable]")) return;
+  if (document.querySelector("dialog[open]")) return;
+  const k = e.key.toLowerCase();
+  if (k === "f") setFull(!isFull());
+  else if (k === "c") cruiseBtn.click();
+  else if (k === "r" && !recordBtn.disabled) recordBtn.click();
+  else if (k === "l") lightBtn.click();
+  else if (e.key === "Escape") {
+    if (cruise.active || pendingCruise !== null) stopCruise();
+    else if (document.body.classList.contains("pano-max")) setFull(false);
+    else return;
+  } else return;
+  e.preventDefault();
+});
+// any pan or zoom of the panorama ends the cruise (the panorama drops the strip itself)
+
 
 // splitter between panorama and map (remembered per device)
 const panoEl = $<HTMLElement>("#pano");

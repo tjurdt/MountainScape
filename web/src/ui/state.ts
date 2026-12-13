@@ -45,6 +45,20 @@ function parseLight(s: string | undefined): LightTime | null {
   return { year, month, day, minutes: hh * 60 + mm };
 }
 
+/**
+ * A typed 24-hour time as minutes since midnight: "18:30", "18：30", "18.30", "1830", "630", "6".
+ * Null when it is not a valid time.
+ */
+export function parseClock(text: string): number | null {
+  const t = text.trim().replace(/[：.\s]/g, ":");
+  const m = t.match(/^(\d{1,2}):(\d{1,2})$/) ?? t.match(/^(\d{1,2})(\d{2})$/) ?? t.match(/^(\d{1,2})()$/);
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = m[2] === "" ? 0 : Number(m[2]);
+  if (h > 24 || min > 59 || (h === 24 && min > 0)) return null;
+  return Math.min(h * 60 + min, 1439);
+}
+
 export function formatHash(s: AppState): string {
   const base = `#${s.lat.toFixed(5)},${s.lon.toFixed(5)},${+s.eye.toFixed(1)},${Math.round(s.az)},${Math.round(s.fov)}`;
   if (!s.light) return base;

@@ -6,6 +6,7 @@ MountainScape 用到的所有地理資料：從哪來、怎麼處理、有哪些
 data/
 ├── README.md            ← 本檔
 ├── sources.lock.json    ← 每個原始檔的網址、大小、SHA-256、下載日（fetch_data.py 產生）
+├── lists/               ← 台灣百岳 baiyue.csv、台灣小百岳 xiaobaiyue.csv（編號、名稱、別名、標高、縣市）
 ├── raw/                 ← 原始檔，不改動（gitignored，用 fetch_data.py 重建）
 │   ├── dem/moi-2025/          內政部 2025 20m DEM：taiwan / penghu / kinmen .zip
 │   ├── dem/copernicus-glo30/  Copernicus 30m DEM 圖塊 ×9（補洞、外島）
@@ -32,7 +33,7 @@ python -m venv .venv && .venv/Scripts/python -m pip install -r requirements.txt
 .venv/Scripts/python scripts/build_peaks.py   # 合併山名 → processed/peaks.*
 .venv/Scripts/python scripts/build_tiles.py   # DEM → web/public/terrain/ 地形圖塊金字塔（約 10 分鐘，114 MB）
 .venv/Scripts/python scripts/build_landcover.py  # WorldCover → web/public/landcover/ 土地覆蓋圖塊（需先有 terrain/）
-.venv/Scripts/python scripts/build_web_data.py  # peaks → web/public/data/peaks.json
+.venv/Scripts/python scripts/build_web_data.py  # peaks (+ lists/ 百岳、小百岳編號) → web/public/data/peaks.json
 ```
 
 `jjb-109/` 跟 `gpx/` 是本機檔案，無法下載，要手動放進去（清單見 `fetch_data.py` 的 `LOCAL`）。少了它們時：沒有 `jjb-109/`，`extract_jjb.py` 會失敗，山峰會少掉經建版來源；`gpx/` 只用於驗證，不影響產出。
@@ -48,6 +49,7 @@ python -m venv .venv && .venv/Scripts/python -m pip install -r requirements.txt
 | 山峰（官方） | 內政部 臺灣地區地名資料_自然地理實體類 20261021（[data.gov.tw/40456](https://data.gov.tw/dataset/40456)） | 政府資料開放授權條款第1版 | WGS84（4 位小數） | 官方名稱、縣市鄉鎮 |
 | 山峰（經建版） | 109年經建版地形圖數值資料 1:25000，「第八類註記_黑色」圖層 | 政府資料開放授權條款第1版 | 註記層 WGS84；ElevP、ControlP 依各層 .prj | 宜蘭–花蓮東部 42 幅的補充山名 |
 | 土地覆蓋 | ESA WorldCover 10m 2021 v200（AWS `esa-worldcover`，N21E117、N21E120、N24E117、N24E120） | **CC BY 4.0**，須標示 © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium | EPSG:4326，10 m（1/12000°） | 全景的地表配色 |
+| 百岳、小百岳名單 | 維基百科「台灣百岳」「台灣小百岳」條目的列表（2026-12-13 取得；小百岳只取現行 100 座，不含已除名） | CC BY-SA 4.0 | 無座標，依名稱＋標高＋縣市對應 | 山名標籤的優先順序與標記 |
 | 驗證用 | 私人 GPX（南湖群峰一帶的山名航點） | 私人，不公開 | WGS84 | 抽查山名位置 |
 
 不再使用的資料：
@@ -85,6 +87,18 @@ nodata 一律是 `-32767`，高程單位公尺。各檔統計和補洞紀錄在 
 | `osm_id`、`wikidata`、`county`、`town` | 可得時才有 |
 
 合併結果：OSM 4220 筆、OSM+官方 234 筆、OSM+經建版 248 筆、三者都有 66 筆、只有官方 119 筆、只有經建版 64 筆、官方+經建版 8 筆。總計 4959 筆，每一筆都有 DEM。
+
+## 百岳、小百岳的對應（peaks.json 的 `bai`、`xiao`）
+
+名單沒有座標，`build_web_data.py` 依序用這些條件替每座名單上的山找山峰資料裡的一筆，再依分數由好到差分配（同一筆山峰不會被兩座名單山搶到）：
+
+- 名稱（或別名）相同；其次是加了地名前綴（大社觀音山）或峰頂後綴（無雙山基點峰）的名稱
+- DEM 標高和名單標高差 120 m 以內，越接近越好
+- 離名單縣市中心 40 km 以上開始扣分（分辨各地的觀音山、大尖山）
+
+結果：小百岳 100/100、百岳 99/100。**巴巴山**沒有對到：山峰資料裡「巴巴山」只是南湖大山南峰的別名，沒有獨立的 3448 m 峰頂。
+其他名稱和名單不同的對應（依標高與位置判斷）：雪山→雪山主峰、北合歡山→合歡山北峰、西合歡山→合歡山西峰、萬東山西峰→火山、駒盆山→盆駒山、
+大棟山→大凍山、白雲山→廍亭山、福德坑山→鳶山、中坑山→飛鳳山（山峰資料把兩者合成一筆）、太武山（金門）、觀音山（高雄）→大社觀音山。
 
 ## 已知問題與陷阱
 
