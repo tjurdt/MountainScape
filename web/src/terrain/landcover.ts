@@ -3,7 +3,7 @@
 
 import type { CastResult } from "../view/raycast";
 import { levelFor, rayAz, stepAt } from "../view/raycast";
-import { vnoise } from "../view/shade";
+import { warpNoise } from "../view/shade";
 import { existingTiles, TileKey } from "./tiles";
 
 /** Class codes in the tiles (0: no data — the renderer estimates cover from terrain there). */
@@ -73,6 +73,11 @@ export class CoverStore {
     this.tiles.set(numKey(level, col, row), codes);
   }
 
+  /** The loaded tile, if any. */
+  tile(level: number, col: number, row: number): Uint8Array | undefined {
+    return this.tiles.get(numKey(level, col, row));
+  }
+
   /** Class of the cell containing TM (x, y) on the finest loaded level >= `level`; 0 if none. */
   at(level: number, x: number, y: number): number {
     const T = this.m.tile;
@@ -119,8 +124,8 @@ export function coverOf(r: CastResult, store: CoverStore): Uint8Array {
       const y = p.y + d * sy;
       const u = x / (cs * 1.7);
       const v = y / (cs * 1.7);
-      const X = x + ((vnoise(u, v) - 0.5) * 1.4 + (vnoise(u * 3.1 + 17, v * 3.1) - 0.5) * 0.6) * cs;
-      const Y = y + ((vnoise(u + 41, v - 23) - 0.5) * 1.4 + (vnoise(u * 3.1, v * 3.1 + 59) - 0.5) * 0.6) * cs;
+      const X = x + warpNoise(u, v) * 0.9 * cs;
+      const Y = y + warpNoise(u + 0.37, v + 0.61) * 0.9 * cs;
       // the 4 cell centres around (X, Y) and their bilinear weights
       const fx = (X - m.x0) / cs - 0.5;
       const fy = (m.ytop - Y) / cs - 0.5;
@@ -128,12 +133,19 @@ export function coverOf(r: CastResult, store: CoverStore): Uint8Array {
       const cj = Math.floor(fy);
       const ax = fx - ci;
       const ay = fy - cj;
+      // fast path: all 4 cells in one loaded tile
+      const T = m.tile;
+      const tc = Math.floor(ci / T);
+      const tr = Math.floor(cj / T);
+      const li = ci - tc * T;
+      const lj = cj - tr * T;
+      const tl = ci >= 0 && cj >= 0 && li < T - 1 && lj < T - 1 ? store.tile(level, tc, tr) : undefined;
       let n = 0;
       for (let k = 0; k < 4; k++) {
         const di = k & 1;
         const dj = k >> 1;
         const w = (di ? ax : 1 - ax) * (dj ? ay : 1 - ay);
-        const c = store.at(level, m.x0 + (ci + di + 0.5) * cs, m.ytop - (cj + dj + 0.5) * cs);
+        const c = tl ? tl[(lj + dj) * T + li + di] : store.at(level, m.x0 + (ci + di + 0.5) * cs, m.ytop - (cj + dj + 0.5) * cs);
         let q = 0;
         while (q < n && cls[q] !== c) q++;
         if (q === n) {

@@ -26,43 +26,98 @@ export function tilesNeeded(m: Manifest, have: Set<TileKey>, p: CastParams): Til
   return out;
 }
 
-/** Fetch + decode the land-cover tiles matching terrain tiles `refs` (same grid), where they exist. */
-export async function ensureCover(store: CoverStore, refs: TileRef[], fetchTile: TileFetcher, concurrency = 6): Promise<void> {
-  const todo = refs.filter((t) => store.exists(t.level, t.col, t.row) && !store.has(t.level, t.col, t.row));
-  let next = 0;
-  const worker = async () => {
-    while (next < todo.length) {
-      const t = todo[next++];
-      try {
-        store.put(t.level, t.col, t.row, await decodeCover(store.m, await fetchTile(t.level, t.col, t.row)));
-      } catch (e) {
-        // cover is decoration: without it the renderer estimates from terrain
-        console.warn(String(e));
+/**
+ * Download queue shared by every tile request: bounded concurrency (GitHub Pages speaks HTTP/2,
+ * so a couple of dozen parallel requests cost little), one download per tile however many casts
+ * ask for it, and the highest priority first — a newer observer position before an older one,
+ * the quick preview's tiles before the detailed pass's.
+ */
+export class TileQueue {
+  private waiting = new Map<string, { prio: number; job: () => Promise<void>; done: (e?: unknown) => void }>();
+  private promises = new Map<string, Promise<void>>();
+  private active = 0;
+
+  constructor(private limit = 24) {}
+
+  load(key: string, prio: number, job: () => Promise<void>): Promise<void> {
+    const w = this.waiting.get(key);
+    if (w) w.prio = Math.max(w.prio, prio);
+    const p = this.promises.get(key);
+    if (p) return p;
+    const np = new Promise<void>((res, rej) => {
+      this.waiting.set(key, { prio, job, done: (e) => (e === undefined ? res() : rej(e)) });
+    });
+    this.promises.set(key, np);
+    this.pump();
+    return np;
+  }
+
+  private pump(): void {
+    while (this.active < this.limit && this.waiting.size) {
+      let bestKey = "";
+      let best = -Infinity;
+      for (const [k, w] of this.waiting) {
+        if (w.prio > best) {
+          best = w.prio;
+          bestKey = k;
+        }
       }
+      const w = this.waiting.get(bestKey)!;
+      this.waiting.delete(bestKey);
+      this.active++;
+      w.job()
+        .then(
+          () => w.done(),
+          (e) => w.done(e ?? new Error("tile load failed")),
+        )
+        .finally(() => {
+          this.active--;
+          this.promises.delete(bestKey);
+          this.pump();
+        });
     }
-  };
-  await Promise.all(Array.from({ length: Math.min(concurrency, todo.length) }, worker));
+  }
 }
 
-/** Fetch + decode the missing tiles into the store with bounded concurrency. */
+/** Fetch + decode the land-cover tiles matching terrain tiles `refs` (same grid), where they exist. */
+export async function ensureCover(store: CoverStore, refs: TileRef[], fetchTile: TileFetcher, queue: TileQueue, prio: number): Promise<void> {
+  const todo = refs.filter((t) => store.exists(t.level, t.col, t.row) && !store.has(t.level, t.col, t.row));
+  await Promise.all(
+    todo.map((t) =>
+      queue.load(`c${t.key}`, prio, async () => {
+        if (store.has(t.level, t.col, t.row)) return;
+        try {
+          store.put(t.level, t.col, t.row, await decodeCover(store.m, await fetchTile(t.level, t.col, t.row)));
+        } catch (e) {
+          // cover is decoration: without it the renderer estimates from terrain
+          console.warn(String(e));
+        }
+      }),
+    ),
+  );
+}
+
+/** Fetch + decode the missing terrain tiles into the store through the shared queue. */
 export async function ensureTiles(
   store: TerrainStore,
   refs: TileRef[],
   fetchTile: TileFetcher,
   onProgress?: (done: number, total: number) => void,
-  concurrency = 8,
+  queue: TileQueue = new TileQueue(),
+  prio = 0,
 ): Promise<void> {
   const todo = refs.filter((t) => !store.has(t.level, t.col, t.row));
-  let next = 0;
   let done = 0;
   onProgress?.(0, todo.length);
-  const worker = async () => {
-    while (next < todo.length) {
-      const t = todo[next++];
-      const bytes = await fetchTile(t.level, t.col, t.row);
-      store.put(t.level, t.col, t.row, await decodeTile(store.m, bytes));
-      onProgress?.(++done, todo.length);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(concurrency, todo.length) }, worker));
+  await Promise.all(
+    todo.map((t) =>
+      queue
+        .load(`t${t.key}`, prio, async () => {
+          if (store.has(t.level, t.col, t.row)) return;
+          const bytes = await fetchTile(t.level, t.col, t.row);
+          store.put(t.level, t.col, t.row, await decodeTile(store.m, bytes));
+        })
+        .then(() => onProgress?.(++done, todo.length)),
+    ),
+  );
 }

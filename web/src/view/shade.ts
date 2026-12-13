@@ -152,6 +152,11 @@ function tex(t: Float32Array, u: number, v: number): number {
   return lerp(lerp(t[r0 + x0], t[r0 + x1], fu), lerp(t[r1 + x0], t[r1 + x1], fu), fv);
 }
 
+/** Smooth multi-octave noise, zero mean, roughly ±1, features of ~1 unit: one texture lookup. */
+export function warpNoise(u: number, v: number): number {
+  return tex(FRACTAL, u * 8, v * 8);
+}
+
 /**
  * Weight of a texture layer with features of `size` metres at `f` metres per pixel: it fades in
  * once its detail is larger than a pixel (no aliasing) and fades out again once a feature spans
@@ -164,10 +169,11 @@ const band = (size: number, f: number) => {
 };
 
 /**
- * Brightness multiplier for a ground point (TM wx, wy) of cover class `cls`, seen at `f` metres
- * per device pixel.
+ * Brightness multiplier for a ground point of cover class `cls`, seen at `f` metres per device
+ * pixel, textured on one plane: (wx, wy) are metres in that plane. `vert`: the plane is vertical
+ * and wy is height, so erosion rills and gullies run along it.
  */
-export function textureAt(cls: number, wx: number, wy: number, f: number): number {
+export function textureAt(cls: number, wx: number, wy: number, f: number, vert = false): number {
   if (!(f > 0)) return 1;
   let m = 0;
   let w: number;
@@ -175,7 +181,7 @@ export function textureAt(cls: number, wx: number, wy: number, f: number): numbe
   switch (cls) {
     case COVER.forest:
     case COVER.conifer: {
-      const a = cls === COVER.conifer ? 0.5 : 0.42;
+      const a = cls === COVER.conifer ? 0.36 : 0.3;
       if ((w = band(0.15, f)) > 0) m += 0.16 * w * tex(FRACTAL, wx * 53, wy * 53); // leaves
       if ((w = band(1.2, f)) > 0) m += 0.18 * w * tex(FRACTAL, wx * 7 + 11, wy * 7); // twigs, gaps
       if ((w = band(5, f)) > 0) m += a * w * tex(CANOPY, wx * 1.6, wy * 1.6); // crowns
@@ -192,10 +198,19 @@ export function textureAt(cls: number, wx: number, wy: number, f: number): numbe
       break;
     }
     case COVER.rock: {
-      if ((w = band(0.3, f)) > 0) m += 0.2 * w * tex(FRACTAL, wx * 26, wy * 26);
-      if ((w = band(3, f)) > 0) m += 0.25 * w * tex(FRACTAL, wx * 2.6, wy * 1.3);
-      if ((w = band(30, f)) > 0) m += 0.22 * w * tex(FRACTAL, wx * 0.27 + 17, wy * 0.27);
-      if ((w = band(300, f)) > 0) m += 0.12 * w * tex(FRACTAL, wx * 0.027, wy * 0.027 + 9);
+      if (vert) {
+        // steep bare slopes: grain, rills and gullies stretched downslope, weathered patches
+        if ((w = band(0.25, f)) > 0) m += 0.14 * w * tex(FRACTAL, wx * 30, wy * 30);
+        if ((w = band(2.5, f)) > 0) m += 0.22 * w * tex(FRACTAL, wx * 3.2, wy * 0.7);
+        if ((w = band(20, f)) > 0) m += 0.32 * w * tex(FRACTAL, wx * 0.4 + 17, wy * 0.07);
+        if ((w = band(200, f)) > 0) m += 0.16 * w * tex(FRACTAL, wx * 0.04, wy * 0.02 + 9);
+      } else {
+        // scree, gravel beds: pebbles, stones, bars and channels
+        if ((w = band(0.25, f)) > 0) m += 0.24 * w * tex(FRACTAL, wx * 30, wy * 30);
+        if ((w = band(2.5, f)) > 0) m += 0.2 * w * tex(FRACTAL, wx * 3.2, wy * 3.2);
+        if ((w = band(25, f)) > 0) m += 0.26 * w * tex(FRACTAL, wx * 0.32 + 17, wy * 0.32);
+        if ((w = band(250, f)) > 0) m += 0.14 * w * tex(FRACTAL, wx * 0.032, wy * 0.032 + 9);
+      }
       break;
     }
     case COVER.farm: {
@@ -220,6 +235,43 @@ export function textureAt(cls: number, wx: number, wy: number, f: number): numbe
     }
   }
   return 1 + m;
+}
+
+/**
+ * Texture of a surface point (TM wx, wy, height wz) with terrain gradient (gx, gy), triplanar: on
+ * steep ground the texture is laid on vertical planes, so it is not smeared into streaks by a
+ * projection from above. The planes blend by how much the surface faces each axis.
+ */
+export function surfaceTexture(cls: number, wx: number, wy: number, wz: number, gx: number, gy: number, f: number): number {
+  if (!(f > 0)) return 1;
+  const g2 = gx * gx + gy * gy;
+  if (g2 < 0.07) return textureAt(cls, wx, wy, f); // flatter than ~15°
+  const inv = 1 / Math.sqrt(1 + g2);
+  const ax = Math.abs(gx) * inv;
+  const ay = Math.abs(gy) * inv;
+  let wz_ = inv * inv * inv;
+  let wx_ = ax * ax * ax;
+  let wy_ = ay * ay * ay;
+  const s = 1 / (wz_ + wx_ + wy_);
+  wz_ *= s;
+  wx_ *= s;
+  wy_ *= s;
+  let m = 0;
+  let tw = 0;
+  if (wz_ > 0.06) {
+    m += wz_ * textureAt(cls, wx, wy, f);
+    tw += wz_;
+  }
+  // a face sloping along x is seen on the y–z plane, and vice versa
+  if (wx_ > 0.06) {
+    m += wx_ * textureAt(cls, wy, wz, f, true);
+    tw += wx_;
+  }
+  if (wy_ > 0.06) {
+    m += wy_ * textureAt(cls, wx + 333, wz, f, true);
+    tw += wy_;
+  }
+  return m / tw;
 }
 
 /** Field parcels on the plains: some flooded, some fallow, some villages. Index by hash. */
@@ -259,6 +311,8 @@ const GRASS_SUMMER: RGB = [118, 128, 76];
 const GRASS_WINTER: RGB = [148, 136, 96];
 const ROCK: RGB = [128, 121, 110];
 const GRAVEL: RGB = [164, 160, 146]; // river beds, beaches
+const SCAR: RGB = [156, 147, 130]; // fresh landslide scars: sandstone / slate debris
+const SLATE: RGB = [124, 121, 116]; // alpine rock faces
 const URBAN: RGB = [150, 146, 140];
 const MEADOW_SUMMER: RGB = [108, 132, 66]; // lowland grass, silvergrass slopes
 const MEADOW_WINTER: RGB = [146, 140, 104];
@@ -347,8 +401,9 @@ export function landCover(h: number, slope: number, level: number, month: number
     case 5: // built-up
       setRgb(out, URBAN);
       return COVER.urban;
-    case 6: // bare / sparse vegetation: rock up high and on slopes, gravel beds and beaches below
-      setRgb(out, ROCK);
+    case 6: // bare / sparse vegetation: slate up high, pale landslide scars, gravel beds below
+      setRgb(out, SCAR);
+      mixRgb(out, SLATE, smooth(2200, 3200, h));
       mixRgb(out, GRAVEL, (1 - smooth(300, 800, h)) * (1 - smooth(4, 12, sd)));
       return COVER.rock;
     case 7: // snow and ice
@@ -486,6 +541,9 @@ export class SkyModel {
 // ---- per-sample colours -------------------------------------------------------------------
 
 export interface Prepared {
+  /** texture class of the neighbouring land cover at a boundary, and its share 0–255 */
+  cls2: Uint8Array;
+  mix: Uint8Array;
   /** final colour of each visible sample (before per-pixel texture), RGB 0–255 */
   rgb: Uint8ClampedArray;
   /** cover class per sample (255: no texture) */
@@ -506,6 +564,8 @@ export function prepareNatural(r: CastResult, light: LightSpec, sky: SkyModel, l
   const n = r.dist.length;
   const rgb = new Uint8ClampedArray(n * 3);
   const cls = new Uint8Array(n);
+  const cls2 = new Uint8Array(n);
+  const mix = new Uint8Array(n);
   const tr = new Uint8Array(n);
   const p = r.params;
   const k = sky.key;
@@ -539,6 +599,8 @@ export function prepareNatural(r: CastResult, light: LightSpec, sky: SkyModel, l
       const lvl = levelFor(stepAt(d, p), p);
       const grad = Math.hypot(gx, gy);
       let c: number;
+      let c2 = -1;
+      let share = 0;
       let water = false;
       if (h < 0.5 && grad < 0.02) {
         seaColor(x, y, alb);
@@ -581,14 +643,16 @@ export function prepareNatural(r: CastResult, light: LightSpec, sky: SkyModel, l
         if (wcs) {
           const o = i * 3;
           c = landCover(hj, sl, lvl, month, alb, wcs[o]);
-          const share = wcs[o + 2] / 255;
+          // the bilinear share fades over a whole cell; steepen it so edges stay crisp up close
+          share = 0.5 * smooth(0.16, 0.5, wcs[o + 2] / 255);
           if (share > 0) {
             // across a class boundary: blend towards the neighbouring class (water reads as lake)
             if (wcs[o + 1] === 8) {
               alb2[0] = LAKE[0];
               alb2[1] = LAKE[1];
               alb2[2] = LAKE[2];
-            } else landCover(hj, sl, lvl, month, alb2, wcs[o + 1]);
+              c2 = COVER.water;
+            } else c2 = landCover(hj, sl, lvl, month, alb2, wcs[o + 1]);
             for (let ch = 0; ch < 3; ch++) alb[ch] += (alb2[ch] - alb[ch]) * share;
           }
         } else c = landCover(hj, sl, lvl, month, alb);
@@ -603,10 +667,14 @@ export function prepareNatural(r: CastResult, light: LightSpec, sky: SkyModel, l
       rgb[o + 1] = alb[1] * (1 - f) + haze[1] * f;
       rgb[o + 2] = alb[2] * (1 - f) + haze[2] * f;
       cls[i] = c;
+      if (c2 >= 0 && c2 !== c) {
+        cls2[i] = c2;
+        mix[i] = Math.round(share * 255);
+      }
       tr[i] = (1 - f) * 255;
     }
   }
-  return { rgb, cls, tr };
+  return { rgb, cls, cls2, mix, tr };
 }
 
 /** "依距離" mode: the distance ramp, with gentle relief shading from the standard sun. */
@@ -630,5 +698,5 @@ export function prepareDistance(r: CastResult, color: (d: number) => RGB): Prepa
     rgb[i * 3 + 1] = c[1] * s;
     rgb[i * 3 + 2] = c[2] * s;
   }
-  return { rgb, cls, tr };
+  return { rgb, cls, cls2: cls, mix: new Uint8Array(n), tr };
 }

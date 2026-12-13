@@ -1,7 +1,7 @@
 // Panorama view: renders a CastResult as an equirectangular image with peak labels.
 
 import { distanceColor } from "../view/palette";
-import { CastResult, rayIndex, rayOf, sampleAtAngle, stepAt, VisiblePeak } from "../view/raycast";
+import { CastResult, curvatureCoef, rayIndex, rayOf, sampleAtAngle, stepAt, VisiblePeak } from "../view/raycast";
 import {
   COVER,
   farmTint,
@@ -12,7 +12,8 @@ import {
   prepareNatural,
   SkyModel,
   STANDARD_SUN,
-  textureAt,
+  surfaceTexture,
+  vnoise,
 } from "../view/shade";
 import type { PeaksData } from "../worker/protocol";
 import { LabelCandidate, placeLabels, PlacedLabel } from "./labels";
@@ -297,6 +298,7 @@ export class Panorama {
     const gh = Math.ceil(H / G) + 1;
     const grid = new Float32Array(gw * gh * 3);
     const tmp = [0, 0, 0];
+    const sk = [0, 0, 0];
     for (let gy = 0; gy < gh; gy++) {
       const el = top - gy * G * sd;
       for (let gx = 0; gx < gw; gx++) {
@@ -350,39 +352,56 @@ export class Panorama {
       const nearSunCol = realistic && Math.abs(dAzSun) < sunR * 3 + 0.02;
       let k = o1 - 1;
       let inTerrain = false;
+      const curv = p ? curvatureCoef(p.k) : 0;
+      const hz = R && o1 > o0 ? R.angle[o1 - 1] : -Infinity; // skyline angle of this column
+      const half = sd / 2;
+      // sky colour of row Y (lattice, sun disc, stars) into `out`
+      const skyPx = (Y: number, a: number, out: number[]) => {
+        const gyf = Y / G;
+        const gy0 = Math.min(gh - 2, Math.floor(gyf));
+        const fy = gyf - gy0;
+        const b0 = (gy0 * gw + gx0) * 3;
+        const b1 = b0 + gw * 3;
+        for (let c = 0; c < 3; c++) {
+          const top0 = grid[b0 + c] + (grid[b0 + 3 + c] - grid[b0 + c]) * fx;
+          const bot0 = grid[b1 + c] + (grid[b1 + 3 + c] - grid[b1 + c]) * fx;
+          out[c] = top0 + (bot0 - top0) * fy;
+        }
+        if (nearSunCol) {
+          const ang = sky.sunAngle(az, a);
+          if (ang < sunR * 1.6) {
+            const t = Math.min(1, Math.max(0, (sunR * 1.6 - ang) / (sunR * 0.6)));
+            for (let c = 0; c < 3; c++) out[c] += (sunCol[c] - out[c]) * t;
+          }
+        }
+        if (night > 0 && a > 0) {
+          // stars: fixed to the sky grid, fainter near the horizon
+          const hv = hash2(Math.floor(az / 0.0021), Math.floor(a / 0.0021) + 7777);
+          if (hv < 0.0025) {
+            const b = night * (0.4 + 0.6 * (hv / 0.0025)) * Math.min(1, a / 0.1) * 200;
+            out[0] += b;
+            out[1] += b;
+            out[2] += b * 0.95;
+          }
+        }
+      };
+      // Neighbouring ground samples j < j+1 on this ray belong to one continuous surface.
+      const contiguous = (j: number) => !!R && !!p && R.dist[j + 1] - R.dist[j] <= stepAt(R.dist[j + 1], p) * 1.6;
+      const skyEdge = natural ? 0.9 : 0.62;
       for (let Y = 0; Y < H; Y++) {
         const i = (Y * W + X) * 4;
         const a = top - (Y + 0.5) * sd;
-        if (!R || !P || k < o0 || a > R.angle[o1 - 1]) {
-          const gyf = Y / G;
-          const gy0 = Math.min(gh - 2, Math.floor(gyf));
-          const fy = gyf - gy0;
-          const b0 = (gy0 * gw + gx0) * 3;
-          const b1 = b0 + gw * 3;
-          for (let c = 0; c < 3; c++) {
-            const top0 = grid[b0 + c] + (grid[b0 + 3 + c] - grid[b0 + c]) * fx;
-            const bot0 = grid[b1 + c] + (grid[b1 + 3 + c] - grid[b1 + c]) * fx;
-            px[i + c] = top0 + (bot0 - top0) * fy;
+        if (!R || !P || k < o0 || a > hz) {
+          skyPx(Y, a, sk);
+          // anti-aliasing: the skyline cuts through the lower part of this pixel
+          if (R && P && a - half < hz) {
+            const cov = (hz - (a - half)) / sd;
+            const o = (o1 - 1) * 3;
+            for (let c = 0; c < 3; c++) sk[c] += (P.rgb[o + c] * skyEdge - sk[c]) * cov;
           }
-          if (nearSunCol) {
-            const ang = sky.sunAngle(az, a);
-            if (ang < sunR * 1.6) {
-              const t = Math.min(1, Math.max(0, (sunR * 1.6 - ang) / (sunR * 0.6)));
-              for (let c = 0; c < 3; c++) px[i + c] += (sunCol[c] - px[i + c]) * t;
-            }
-          }
-          if (night > 0 && a > 0) {
-            // stars: fixed to the sky grid, fainter near the horizon
-            const sx = Math.floor(az / 0.0021);
-            const sy = Math.floor(a / 0.0021);
-            const hv = hash2(sx, sy + 7777);
-            if (hv < 0.0025) {
-              const b = night * (0.4 + 0.6 * (hv / 0.0025)) * Math.min(1, a / 0.1) * 200;
-              px[i] += b;
-              px[i + 1] += b;
-              px[i + 2] += b * 0.95;
-            }
-          }
+          px[i] = sk[0];
+          px[i + 1] = sk[1];
+          px[i + 2] = sk[2];
           px[i + 3] = 255;
           continue;
         }
@@ -397,19 +416,23 @@ export class Panorama {
         // Where the pixel falls between this sample and the one below it (t: 0 at the lower
         // sample, 1 at this one), and the ground distance there.
         let dp = d;
+        let gxp = R.gx[k];
+        let gyp = R.gy[k];
+        const below = k > o0 && contiguous(k - 1);
         if (p) {
-          const step = stepAt(d, p);
           if (k > o0) {
             const a0 = R.angle[k - 1];
             const t = R.angle[k] > a0 ? (a - a0) / (R.angle[k] - a0) : 1;
-            if (R.dist[k] - R.dist[k - 1] <= step * 1.6) {
+            if (below) {
               // contiguous ground: blend the two samples so nearby slopes shade smoothly
               const q = (k - 1) * 3;
               cr = P.rgb[q] + (cr - P.rgb[q]) * t;
               cg = P.rgb[q + 1] + (cg - P.rgb[q + 1]) * t;
               cb = P.rgb[q + 2] + (cb - P.rgb[q + 2]) * t;
               dp = R.dist[k - 1] + (d - R.dist[k - 1]) * t;
-            } else dp = d + (t - 0.5) * step;
+              gxp = R.gx[k - 1] + (gxp - R.gx[k - 1]) * t;
+              gyp = R.gy[k - 1] + (gyp - R.gy[k - 1]) * t;
+            } else dp = d + (t - 0.5) * stepAt(d, p);
           } else if (a < R.angle[k]) {
             // below the first sample: the ground at the observer's feet, a straight slope from the
             // foot point up to that sample (flat ground reduces to eye / tan(-a)); a single texture
@@ -423,11 +446,20 @@ export class Panorama {
           const wx = p.x + dp * sinG;
           const wy = p.y + dp * cosG;
           const trn = P.tr[k] / 255;
-          const m = 1 + (textureAt(cls, wx, wy, sd * dp) - 1) * trn;
+          // At a land-cover boundary the texture picks one of the two classes by world-anchored
+          // noise: a ragged, natural edge rather than a staircase along rays and samples.
+          let tc = cls;
+          const mx = P.mix[k];
+          if (mx > 0) {
+            const ns = Math.max(3, sd * dp * 2.5);
+            if (vnoise(wx / ns + 0.37, wy / ns) * 300 - 22 < mx) tc = P.cls2[k];
+          }
+          const wz = R.h0 + dp * Math.tan(a) + curv * dp * dp;
+          const m = 1 + (surfaceTexture(tc, wx, wy, wz, gxp, gyp, sd * dp) - 1) * trn;
           cr *= m;
           cg *= m;
           cb *= m;
-          if (cls === COVER.farm && dp < 40000) {
+          if (tc === COVER.farm && dp < 40000) {
             const tint = farmTint(wx, wy);
             const w = 0.7 * trn * Math.min(1, 15 / (sd * dp)); // parcels fade once smaller than a pixel
             if (tint === 1) {
@@ -440,7 +472,7 @@ export class Panorama {
               cg += (grey - cg) * w * 0.8;
               cb += (grey - cb) * w * 0.8;
             }
-          } else if (cls === COVER.water && sunGlint > 0) {
+          } else if (tc === COVER.water && sunGlint > 0) {
             // glitter path under the sun
             const g = Math.exp(-((dAzSun / (0.035 + 0.6 * Math.max(0, -a))) ** 2));
             if (g > 0.02) {
@@ -455,15 +487,45 @@ export class Panorama {
         let shade = 1;
         if (!inTerrain) {
           inTerrain = true;
-          shade = natural ? 0.9 : 0.62; // skyline
+          shade = skyEdge; // skyline
           const cx = Math.floor(X * toCss);
           if (Y * toCss < this.topY[cx]) this.topY[cx] = Y * toCss;
         } else if (k !== prev && R.dist[prev] > d * 1.25 + 150) {
           shade = natural ? 0.86 : 0.68; // top edge of a nearer ridge in front of a farther one
         }
-        px[i] = cr * shade;
-        px[i + 1] = cg * shade;
-        px[i + 2] = cb * shade;
+        cr *= shade;
+        cg *= shade;
+        cb *= shade;
+        // Anti-aliasing: the pixel spans angles a ± half. Where the band of this sample ends inside
+        // it at an edge (skyline, or a ridge in front of farther ground), mix in what lies beyond.
+        const up = a + half - R.angle[k];
+        if (up > 0) {
+          const cov = up / sd;
+          if (k === o1 - 1) {
+            skyPx(Y, a, sk);
+            cr += (sk[0] - cr) * cov;
+            cg += (sk[1] - cg) * cov;
+            cb += (sk[2] - cb) * cov;
+          } else if (!contiguous(k)) {
+            const q = (k + 1) * 3;
+            cr += (P.rgb[q] - cr) * cov;
+            cg += (P.rgb[q + 1] - cg) * cov;
+            cb += (P.rgb[q + 2] - cb) * cov;
+          }
+        }
+        if (k > o0 && !below) {
+          const dn = R.angle[k - 1] - (a - half);
+          if (dn > 0) {
+            const cov = dn / sd;
+            const q = (k - 1) * 3;
+            cr += (P.rgb[q] * 0.86 - cr) * cov;
+            cg += (P.rgb[q + 1] * 0.86 - cg) * cov;
+            cb += (P.rgb[q + 2] * 0.86 - cb) * cov;
+          }
+        }
+        px[i] = cr;
+        px[i + 1] = cg;
+        px[i + 2] = cb;
         px[i + 3] = 255;
       }
     }

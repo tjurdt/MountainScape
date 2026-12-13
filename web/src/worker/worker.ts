@@ -3,7 +3,8 @@
 
 import { convergence, fromTM, toTM } from "../geo/tm2";
 import { CoverManifest, CoverStore, coverOf } from "../terrain/landcover";
-import { ensureCover, ensureTiles, tilesNeeded } from "../terrain/loader";
+import { ensureCover, ensureTiles, TileQueue, tilesNeeded } from "../terrain/loader";
+import type { TileRef } from "../terrain/loader";
 import { existingTiles, Manifest, TerrainStore, TileKey } from "../terrain/tiles";
 import { renderOverlayTile } from "../view/overlay";
 import { computeShadows } from "../view/shadow";
@@ -26,6 +27,7 @@ let currentPreview = true;
 let fine: CastResult | null = null; // latest dense sector cast
 let fineRid = -1;
 let ridSeq = 0;
+const queue = new TileQueue(24);
 
 const transfers = (m: ResultMsg) =>
   [m.offsets, m.dist, m.angle, m.elev, m.gx, m.gy, m.horizon, m.end, ...(m.cover ? [m.cover] : [])].map((a) => a.buffer);
@@ -107,20 +109,39 @@ async function compute(id: number, lon: number, lat: number, eye: number): Promi
     cell0: manifest.cell0,
     levels: manifest.levels,
   };
-  // Pass 1: coarse preview (80 m and up, fewer rays) so something shows up quickly.
-  // Pass 2: full resolution.
+  // Pass 1: coarse preview (80 m and up, fewer rays, longer steps) so something shows up quickly.
+  // Pass 2: full resolution. Its tiles start downloading at once, behind the preview's.
   const passes: { preview: boolean; p: CastParams }[] = [
-    { preview: true, p: { ...base, minLevel: 2, rays: 1200 } },
+    { preview: true, p: { ...base, minLevel: 2, rays: 900, alpha: base.alpha * 2 } },
     { preview: false, p: base },
   ];
-  for (const { preview, p } of passes) {
-    const refs = tilesNeeded(manifest, have, p);
-    await Promise.all([
-      ensureTiles(store, refs, fetchTile, (done, total) => {
-        if (id === latest) post({ type: "progress", id, stage: "tiles", done, total, preview });
-      }),
-      cover ? ensureCover(cover, refs, fetchCover) : null,
+  const prio = id * 10; // newer requests first
+  let showFinalProgress = false;
+  const load = (refs: TileRef[], preview: boolean) =>
+    Promise.all([
+      ensureTiles(
+        store,
+        refs,
+        fetchTile,
+        (done, total) => {
+          if (id === latest && (preview || showFinalProgress)) post({ type: "progress", id, stage: "tiles", done, total, preview });
+        },
+        queue,
+        prio + (preview ? 4 : 1),
+      ),
+      cover ? ensureCover(cover, refs, fetchCover, queue, prio + (preview ? 3 : 0)) : null,
     ]);
+  const loads = passes.map(({ preview, p }) => {
+    const refs = tilesNeeded(manifest, have, p);
+    const l = load(refs, preview);
+    l.catch(() => {}); // awaited below; avoid an unhandled rejection meanwhile
+    return { refs, l };
+  });
+  for (let pass = 0; pass < passes.length; pass++) {
+    const { preview, p } = passes[pass];
+    const { l } = loads[pass];
+    showFinalProgress = !preview;
+    await l;
     if (id !== latest) return;
     post({ type: "progress", id, stage: "cast", done: 0, total: 1, preview });
     const t0 = performance.now();
